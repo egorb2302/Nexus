@@ -242,11 +242,12 @@ def sources(store: Storage) -> list[Document]:
 
 @router.post("/sources", status_code=201, response_model=SourceInfo)
 def connect(body: ConnectSource, store: Storage) -> Document:
-    return store.once(
+    receipt = store.once(
         "source",
         body,
         lambda: SourceInfo.model_validate(Sources(store).connect(body)).model_dump(mode="json"),
     )
+    return Sources(store).grant(UUID(receipt["id"]))
 
 
 @router.get("/sources/{source_id}", response_model=SourceInfo)
@@ -261,13 +262,14 @@ def source_items(source_id: UUID, store: Storage) -> list[Document]:
 
 @router.post("/sources/{source_id}/refresh", response_model=SourceInfo)
 def refresh(source_id: UUID, body: Command, store: Storage) -> Document:
-    return store.once(
+    store.once(
         f"refresh:{source_id}",
         body,
         lambda: SourceInfo.model_validate(Sources(store).refresh(source_id)).model_dump(
             mode="json"
         ),
     )
+    return Sources(store).grant(source_id)
 
 
 @router.post("/sources/{source_id}/revoke", response_model=SourceInfo)

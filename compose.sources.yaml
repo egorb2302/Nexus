@@ -1,7 +1,11 @@
+x-source-files: &selection '{"review":"notes/review.md","team":"calendar.json","free":"empty.json","meeting":"meeting.ics"}'
 services:
+  worker:
+    environment:
+      NEXUS_SOURCE_FILES: *selection
   api:
     environment:
-      NEXUS_SOURCE_FILES: '{"review":"notes/review.md","team":"calendar.json","free":"empty.json","meeting":"meeting.ics"}'
+      NEXUS_SOURCE_FILES: *selection
     volumes:
       - type: bind
         source: ./examples/sources

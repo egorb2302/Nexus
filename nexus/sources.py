@@ -26,6 +26,15 @@ def unavailable() -> StorageError:
     return StorageError(403, "source_denied", "Source access is unavailable")
 
 
+def permitted(row: Document) -> bool:
+    if row["revoked_at"]:
+        return False
+    try:
+        return digest(select(row["files"], row["kind"])) == str(row["binding"])
+    except SourceFault:
+        return False
+
+
 class Sources:
     def __init__(self, store: Store):
         self.store = store
@@ -34,13 +43,16 @@ class Sources:
 
     def info(self, source: UUID, *, lock: bool = False) -> Document:
         sql = """SELECT id, kind, files, binding, revision, checked_at, last_success_at,
-                        error_code, revoked_at, CASE
+                        clock_timestamp() AS access_checked_at, error_code, revoked_at, CASE
                         WHEN revoked_at IS NOT NULL THEN 'revoked'
                         WHEN error_code IS NOT NULL THEN 'error'
                         WHEN last_success_at < clock_timestamp()-interval '24 hours' THEN 'stale'
                         ELSE 'fresh' END AS freshness
                  FROM sources WHERE workspace_id=:space AND id=:id"""
-        return self.store.one(sql + (" FOR UPDATE" if lock else ""), id=source)
+        row = self.store.one(sql + (" FOR UPDATE" if lock else ""), id=source)
+        if not row["revoked_at"] and not permitted(row):
+            row.update(freshness="disabled", error_code="selection_changed")
+        return row
 
     def summaries(self) -> list[Document]:
         ids = self.conn.scalars(
@@ -51,7 +63,7 @@ class Sources:
 
     def grant(self, source: UUID, expected: str | None = None) -> Document:
         row = self.info(source, lock=True)
-        if row["revoked_at"] or (expected and row["kind"] != expected):
+        if row["freshness"] in {"disabled", "revoked"} or (expected and row["kind"] != expected):
             raise unavailable()
         return row
 
@@ -124,8 +136,6 @@ class Sources:
 
     def items(self, source: UUID) -> list[Document]:
         row = self.grant(source)
-        if digest(select(row["files"], row["kind"])) != row["binding"]:
-            raise unavailable()
         if row["error_code"]:
             raise StorageError(409, "source_failed", "Refresh the source before reading items")
         return self.revision(source, row["revision"])
@@ -143,9 +153,7 @@ class Sources:
 
     def validate(self, graph: Graph) -> None:
         for source, expected in sorted(set(connected(graph).values())):
-            row = self.grant(source, expected)
-            if digest(select(row["files"], expected)) != row["binding"]:
-                raise unavailable()
+            self.grant(source, expected)
 
     def snapshot(self, graph: Graph, body: StartRun) -> Document:
         refs = connected(graph)
@@ -180,13 +188,18 @@ class Sources:
                 {"space": self.space, "run": run, "source": UUID(source)},
             )
 
-    def authorize_run(self, run: UUID) -> None:
-        if self.conn.scalar(
-            text("""SELECT true FROM run_sources r JOIN sources s
+    def can_read(self, run: UUID) -> bool:
+        rows = self.conn.execute(
+            text("""SELECT s.revoked_at, s.kind, s.files, s.binding
+                    FROM run_sources r JOIN sources s
                     ON r.workspace_id=s.workspace_id AND r.source_id=s.id
-                    WHERE r.workspace_id=:space AND r.run_id=:run AND s.revoked_at IS NOT NULL"""),
+                    WHERE r.workspace_id=:space AND r.run_id=:run"""),
             {"space": self.space, "run": run},
-        ):
+        ).mappings()
+        return all(permitted(dict(row)) for row in rows)
+
+    def authorize_run(self, run: UUID) -> None:
+        if not self.can_read(run):
             raise unavailable()
 
     def materialize(self, snapshot: Document, node: str, kind: str) -> Document:

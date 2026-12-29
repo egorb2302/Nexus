@@ -7,6 +7,7 @@ from sqlalchemy import text
 from .engine import Outcome, Work
 from .execution import ACTIVE, Execution
 from .registry import catalog
+from .sources import Sources
 from .storage import Store
 
 CATALOG = catalog()
@@ -65,6 +66,9 @@ def claim(store: Store, delivery: UUID) -> Attempt | None:
         return None
     job = Execution(store, run_id)
     if job.state(lock=True)["status"] not in ACTIVE:
+        return None
+    if not Sources(store).can_read(run_id):
+        job.cancel()
         return None
     ordinal = store.conn.scalar(
         text("""SELECT ordinal FROM outbox WHERE workspace_id=:space AND id=:id
@@ -146,6 +150,9 @@ def heartbeat(store: Store, token: UUID) -> bool:
 def finish(store: Store, attempt: Attempt, result: Outcome, *, transient: bool = False) -> bool:
     job = Execution(store, attempt.run_id)
     if job.state(lock=True)["status"] != "running":
+        return False
+    if not Sources(store).can_read(attempt.run_id):
+        job.cancel()
         return False
     accepted = store.conn.scalar(
         text("""UPDATE attempts SET status=:status, error_code=:error, finished_at=clock_timestamp()

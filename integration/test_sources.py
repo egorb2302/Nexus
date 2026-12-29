@@ -191,3 +191,47 @@ def test_revoke_fences_pending_and_purges_history(files: dict[str, str]) -> None
     start(path, status=403)
     publish(notes, calendar, status=403)
     assert request(f"sources/{calendar}/items").json()
+
+
+def test_replayed_source_commands_after_revoke(files: dict[str, str]) -> None:
+    create = dict(kind="notes", files=["note"], idempotency_key=uuid4().hex)
+    source = request("sources", create, 201).json()["id"]
+    info = f"sources/{source}"
+    refresh = {"idempotency_key": "check"}
+    request(f"{info}/refresh", refresh)
+    request(f"{info}/revoke", {"idempotency_key": "revoke"})
+    request(f"{info}/refresh", refresh, 403)
+    request("sources", create, 403)
+
+
+@pytest.mark.parametrize(
+    "catalog", ['{"events":"team.json"}', '{"events":"team.json","note":"other.md"}']
+)
+def test_changed_selection(
+    files: dict[str, str], monkeypatch: pytest.MonkeyPatch, catalog: str
+) -> None:
+    notes = connect("notes", "note")
+    calendar = connect("calendar", "events")
+    path = publish(notes, calendar)
+    active = start(path, dispatch="background")
+    for _ in range(8):
+        deliver(str(pending(active)))
+    attempt = take(pending(active))
+    queued = start(path, dispatch="background")
+    monkeypatch.setenv("NEXUS_SOURCE_FILES", catalog)
+    request(f"sources/{notes}/refresh", {"idempotency_key": "disabled"}, 403)
+    state = request(f"sources/{notes}").json()
+    assert state["freshness"] == "disabled" and state["error_code"] == "selection_changed"
+    assert state["access_checked_at"] > state["last_success_at"]
+    assert (
+        next(row for row in request("sources").json() if row["id"] == notes)["freshness"]
+        == "disabled"
+    )
+    request(f"{active}/steps", status=403)
+    request(f"sources/{notes}/items", status=403)
+    start(path, status=403)
+    with database().begin() as conn:
+        assert not finish(Store(conn), attempt, attempt.work.evaluate())
+    deliver(str(pending(queued)))
+    for run in (active, queued):
+        assert request(f"{run}/events").json()[-1]["status"] == "cancelled"

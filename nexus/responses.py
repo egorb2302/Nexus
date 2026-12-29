@@ -12,6 +12,7 @@ class SourceInfo(BaseModel):
     revision: int
     freshness: str
     checked_at: AwareDatetime
+    access_checked_at: AwareDatetime
     last_success_at: AwareDatetime | None
     error_code: str | None
     revoked_at: AwareDatetime | None
