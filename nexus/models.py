@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -55,7 +56,15 @@ class Unavailable(Exception):
     pass
 
 
+class Transient(TimeoutError):
+    pass
+
+
 def generate(model: str, prompt: str, schema: Document, timeout: float) -> Reply:
+    return asyncio.run(request_model(model, prompt, schema, timeout))
+
+
+async def request_model(model: str, prompt: str, schema: Document, timeout: float) -> Reply:
     data = {
         "model": model,
         "prompt": prompt,
@@ -64,14 +73,19 @@ def generate(model: str, prompt: str, schema: Document, timeout: float) -> Reply
         "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 1024},
     }
     try:
-        with httpx.Client(trust_env=False, timeout=timeout) as client:
-            with client.stream("POST", "http://ollama:11434/api/generate", json=data) as response:
+        async with (
+            asyncio.timeout(timeout),
+            httpx.AsyncClient(trust_env=False, timeout=None) as client,
+        ):
+            async with client.stream(
+                "POST", "http://ollama:11434/api/generate", json=data
+            ) as response:
                 if response.status_code in {408, 429, 500, 502, 503, 504}:
-                    raise TimeoutError
+                    raise Transient
                 if response.status_code != 200:
                     raise Unavailable
                 buffer = bytearray()
-                for part in response.iter_bytes():
+                async for part in response.aiter_bytes():
                     buffer.extend(part)
                     if len(buffer) > 65536:
                         raise ValueError
@@ -86,7 +100,7 @@ def generate(model: str, prompt: str, schema: Document, timeout: float) -> Reply
             raise ValueError
         return Reply(raw, counts[0], counts[1])
     except httpx.HTTPError:
-        raise TimeoutError from None
+        raise Transient from None
 
 
 def request_data(kind: str, inputs: Document, base: Outcome) -> tuple[str, Document, Document]:
@@ -94,7 +108,8 @@ def request_data(kind: str, inputs: Document, base: Outcome) -> tuple[str, Docum
         notes = [n for n in unique(inputs["notes"]) if n["status"] != "done"]
         texts = [note["text"] for note in notes[: len(base.output)]]
         return (
-            "Give one short task title for each text in order. Index from zero.",
+            "Select only texts containing a task. Omit context-only texts. Give each selected "
+            "text one short title and its original zero-based index. Keep source order.",
             {"text": texts},
             Extraction.model_json_schema(),
         )
@@ -114,7 +129,7 @@ def recording(kind: str, base: Outcome, scenario: str, number: int) -> Reply:
         raise Unavailable
     if kind == "extract_tasks":
         if scenario == "transient" and number == 1:
-            raise TimeoutError
+            raise Transient
         if scenario == "invalid" or (scenario == "repair" and number == 1):
             return Reply('{"tasks":[{"index":-1}]}', 0, 0)
         data: Document = {
@@ -131,16 +146,14 @@ def validated(kind: str, raw: str, base: Outcome) -> Outcome:
         raise ValueError
     if kind == "extract_tasks":
         tasks = Extraction.model_validate_json(raw).tasks
-        if len(tasks) != len(base.output) or any(
-            t.index != i or not t.title.strip() for i, t in enumerate(tasks)
+        indices = [task.index for task in tasks]
+        if indices != sorted(set(indices)) or any(
+            t.index >= len(base.output) or not t.title.strip() for t in tasks
         ):
             raise ValueError
         return replace(
             base,
-            output=[
-                {**original, "title": title.title.strip()}
-                for title, original in zip(tasks, base.output, strict=True)
-            ],
+            output=[{**base.output[title.index], "title": title.title.strip()} for title in tasks],
         )
     summary = Narrative.model_validate_json(raw).summary.strip()
     if not summary:
@@ -175,7 +188,7 @@ class ModelRunner:
         if len(payload.encode("utf-8")) > MAX_CONTEXT:
             return fallback("model_context_limit")
         purpose = "initial"
-        deadline = monotonic() + settings["timeout_seconds"]
+        deadline = monotonic() + settings["timeout_seconds"] - 3
         while True:
             profile = profiles()[settings["profile"]]
             if not profile["enabled"] or any(
@@ -184,6 +197,7 @@ class ModelRunner:
                 return fallback("model_unavailable")
             if monotonic() >= deadline:
                 return fallback("model_timeout")
+            reserved_at = monotonic()
             try:
                 with self.transaction() as conn:
                     charge = reserve_call(
@@ -196,16 +210,22 @@ class ModelRunner:
                         self.token,
                     )
             except Limit as error:
+                if str(error) == "model_timeout":
+                    return fallback("model_timeout")
                 return Outcome("failed", error_code=str(error))
             started = monotonic()
-            allowed = min(charge.timeout, deadline - started)
+            deadline = min(deadline, reserved_at + charge.timeout)
+            allowed = deadline - started
             reply = None
             result = None
             try:
 
                 def invoke(
-                    prompt: PromptValue, number: int = charge.number, timeout: float = allowed
+                    prompt: PromptValue, number: int = charge.number, until: float = deadline
                 ) -> Reply:
+                    timeout = until - monotonic()
+                    if timeout <= 0:
+                        raise TimeoutError
                     if settings["simulated"]:
                         return recording(node.type, base, settings["scenario"], number)
                     return generate(settings["model_id"], prompt.to_string(), schema, timeout)
@@ -226,8 +246,10 @@ class ModelRunner:
                 outcome = "ok"
             except ValueError, ValidationError, RecursionError:
                 outcome = "invalid_response"
-            except TimeoutError:
+            except Transient:
                 outcome = "transient_failure"
+            except TimeoutError:
+                outcome = "model_timeout"
             except Unavailable:
                 outcome = "model_unavailable"
             elapsed = monotonic() - started

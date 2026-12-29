@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -50,12 +50,15 @@ class Plan:
         return cls(order, {n.id: n for n in graph.nodes}, incoming)
 
 
-def unique(items: list[Document]) -> list[Document]:
+def unique(items: list[Document], *, generated_titles: bool = False) -> list[Document]:
     seen: dict[tuple[str, str, int], Document] = {}
     for item in items:
         ref = item["source_ref"]
         key = (ref["source_id"], ref["item_id"], ref["revision"])
-        if seen.setdefault(key, item) != item:
+        original = seen.setdefault(key, item)
+        if generated_titles and original != item:
+            original = {**original, "title": item["title"]}
+        if original != item:
             raise ValueError("conflicting_source_revision")
     return list(seen.values())
 
@@ -120,7 +123,9 @@ def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tup
         case "condition":
             return "yes" if len(inputs["tasks"]) >= config["count"] else "no", inputs["tasks"]
         case "join":
-            return "tasks", unique(inputs.get("left", []) + inputs.get("right", []))
+            return "tasks", unique(
+                inputs.get("left", []) + inputs.get("right", []), generated_titles=True
+            )
         case "merge":
             return "input", {"tasks": inputs["tasks"], "events": inputs["events"]}
         case "deduplicate":
@@ -172,7 +177,15 @@ def evaluate(
     if skipped and node.type != "join":
         return Outcome("blocked", error_code="required_input_skipped")
     try:
-        port_name, value = handle(node, inputs, snapshot, run_id)
+        if node.type == "extract_tasks" and model is not None:
+            port_name = "tasks"
+            value = extract(
+                inputs["notes"],
+                len(inputs["notes"]),
+                connected=snapshot.get("dataset") == "connected",
+            )
+        else:
+            port_name, value = handle(node, inputs, snapshot, run_id)
         spec = REGISTRY[node.type, node.version]
         payload = next(p.payload for p in spec.outputs if p.name == port_name)
         output = payload.model_validate_json(json.dumps(value)).model_dump(mode="json")
@@ -184,7 +197,10 @@ def evaluate(
         "partial" if warnings else "succeeded", port_name, output, warnings=tuple(warnings)
     )
     if model is not None and spec.effect == "model":
-        return model(node, inputs, result)
+        result = model(node, inputs, result)
+        if node.type == "extract_tasks" and result.port == "tasks":
+            config: Document = node.config
+            return replace(result, output=result.output[: config["maxItems"]])
     return result
 
 

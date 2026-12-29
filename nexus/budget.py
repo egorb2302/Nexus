@@ -114,7 +114,9 @@ def reserve_call(
         )
         if not remaining or not Sources(Store(conn, workspace)).can_read(run):
             raise Limit("attempt_inactive")
-        timeout = min(timeout, float(remaining))
+        timeout = min(timeout, float(remaining)) - 3
+        if timeout <= 0:
+            raise Limit("model_timeout")
     stats = (
         conn.execute(
             text("""SELECT count(*) AS total,

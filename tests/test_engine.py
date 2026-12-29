@@ -89,6 +89,11 @@ def test_revisions_and_deduplication() -> None:
     assert unique([first, first, second]) == [first, second]
     with pytest.raises(ValueError, match="conflicting_source_revision"):
         unique([first, {**first, "title": "Y"}])
+    with pytest.raises(ValueError, match="conflicting_source_revision"):
+        unique(
+            [{**first, "status": "waiting"}, {**first, "title": "Y", "status": "done"}],
+            generated_titles=True,
+        )
 
 
 def test_no_arbitrary_condition() -> None:

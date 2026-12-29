@@ -1,9 +1,11 @@
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from alembic import command as migrations
 from alembic.config import Config
@@ -13,8 +15,10 @@ from sqlalchemy.exc import DBAPIError
 from nexus import models
 from nexus.budget import Limit, reserve_call
 from nexus.database import DEMO_SPACE, database
+from nexus.delivery import finish
 from nexus.demo import WEEK_ID
 from nexus.revisions import Document
+from nexus.storage import Store
 from nexus.worker import deliver
 
 from .test_execution import command, request
@@ -35,7 +39,15 @@ def create(
     if fork:
         graph = json.loads(Path("examples/brief.json").read_text())
         graph["nodes"].append({**graph["nodes"][1], "id": "other"})
+        graph["nodes"].append({"id": "join", "type": "join", "version": 1, "config": {}})
+        graph["edges"][1]["from"] = "join.tasks"
         graph["edges"].append({"from": "start.out", "to": "other.notes"})
+        graph["edges"].extend(
+            [
+                {"from": "extract.tasks", "to": "join.left"},
+                {"from": "other.tasks", "to": "join.right"},
+            ]
+        )
     draft = request(
         "workflows", dict(idempotency_key=uuid4().hex, name="Models", graph=graph), 201
     ).json()
@@ -114,6 +126,29 @@ def test_parallel_last_slot() -> None:
     assert usage["totals"]["model_calls"] == 1
     assert usage["calls"][0]["outcome"] == "unconfirmed"
     assert command(path, "cancel") == "cancelled"
+
+
+def test_join_keeps_left_title_for_same_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEXUS_OLLAMA_MODEL", "fixture")
+    path = create({"profile": "live"}, background=True, fork=True)
+    answers = iter(
+        [
+            '{"tasks":[{"index":0,"title":"Review"},{"index":1,"title":"Approve"}]}',
+            '{"tasks":[{"index":0,"title":"Check"},{"index":1,"title":"Confirm"}]}',
+            '{"summary":"Two tasks"}',
+        ]
+    )
+
+    def fixture(model: str, prompt: str, schema: Document, timeout: float) -> models.Reply:
+        return models.Reply(next(answers), 12, 4)
+
+    monkeypatch.setattr(models, "generate", fixture)
+    for _ in range(6):
+        deliver(str(pending(path)))
+    assert request(path).json()["status"] == "succeeded"
+    tasks = request(f"{path}/inbox").json()[0]["brief"]["tasks"]
+    assert [t["title"] for t in tasks] == ["Review", "Approve"]
+    assert [t["source_ref"]["item_id"] for t in tasks] == ["A", "B"]
 
 
 @pytest.mark.parametrize(
@@ -209,3 +244,53 @@ def test_unpriced_and_revoked_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(usage["calls"]) == 1
     assert usage["totals"]["cost_estimate_micros"] is None
     assert usage["model"]["cost_upper_bound_micros"] is None
+
+
+def test_deadline_leaves_time_to_persist_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEXUS_OLLAMA_MODEL", "fixture")
+    path = create({"profile": "live"}, background=True)
+    deadlines: list[float] = []
+
+    def slow(model: str, prompt: str, schema: Document, timeout: float) -> models.Reply:
+        deadlines.append(timeout)
+        raise TimeoutError
+
+    monkeypatch.setattr(models, "generate", slow)
+    for _ in range(9):
+        deliver(str(pending(path)))
+    assert len(deadlines) == 2 and max(deadlines) <= 57
+    assert request(path).json()["status"] == "partial"
+    brief = request(f"{path}/inbox").json()[0]["brief"]
+    assert brief["tasks"] and brief["events"]
+
+
+def test_slow_provider_before_lease_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEXUS_OLLAMA_MODEL", "fixture")
+    path = create({"profile": "live"}, background=True)
+    for _ in range(3):
+        deliver(str(pending(path)))
+    attempt = take(pending(path))
+    with database().begin() as conn:
+        conn.execute(
+            text("""UPDATE attempts SET deadline_at=statement_timestamp()+interval '3.5 seconds',
+                       lease_until=statement_timestamp()+interval '3.5 seconds' WHERE token=:id"""),
+            {"id": attempt.token},
+        )
+
+    async def delayed(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(4)
+        return httpx.Response(503)
+
+    client = httpx.AsyncClient
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            httpx,
+            "AsyncClient",
+            lambda **options: client(transport=httpx.MockTransport(delayed), **options),
+        )
+        outcome = attempt.work.evaluate()
+    assert outcome.status == "partial" and outcome.warnings == ("extract:model_timeout",)
+    with database().begin() as conn:
+        assert finish(Store(conn), attempt, outcome)
+    assert request(f"{path}/usage").json()["calls"][0]["outcome"] == "model_timeout"
+    assert command(path, "cancel") == "cancelled"

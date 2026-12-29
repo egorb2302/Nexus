@@ -1,4 +1,7 @@
+import asyncio
 import json
+import time
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx
@@ -32,7 +35,7 @@ def test_limits_are_server_bounded(data: dict[str, object]) -> None:
     "raw",
     [
         "not-json",
-        '{"tasks":[]}',
+        '{"tasks":[{"index":0,"title":"A"},{"index":0,"title":"B"}]}',
         '{"tasks":[{"index":1,"title":"Wrong item"}]}',
         '{"tasks":[{"index":0,"title":" "}]}',
         '{"tasks":[{"index":0,"title":"Task","owner_hint":"x"}]}',
@@ -54,6 +57,14 @@ def test_title_only() -> None:
     assert original["title"] == "Original"
 
 
+def test_select_grounded_tasks_without_inventing_assignments() -> None:
+    candidates = [{"title": "Context"}, {"title": "Action", "source_ref": {"item_id": "B"}}]
+    base = Outcome("succeeded", "tasks", candidates)
+    result = validated("extract_tasks", '{"tasks":[{"index":1,"title":"Review"}]}', base)
+    assert result.output == [{"title": "Review", "source_ref": {"item_id": "B"}}]
+    assert validated("extract_tasks", '{"tasks":[]}', base).output == []
+
+
 @pytest.mark.parametrize("status", [200, 404, 429])
 def test_local_protocol(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
@@ -71,13 +82,13 @@ def test_local_protocol(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
             },
         )
 
-    client = httpx.Client
+    client = httpx.AsyncClient
 
-    def fake(**kwargs: Any) -> httpx.Client:
+    def fake(**kwargs: Any) -> httpx.AsyncClient:
         assert kwargs["trust_env"] is False
         return client(transport=httpx.MockTransport(respond), **kwargs)
 
-    monkeypatch.setattr(httpx, "Client", fake)
+    monkeypatch.setattr(httpx, "AsyncClient", fake)
     if status == 200:
         assert generate("fixture", "Test", Narrative.model_json_schema(), 10) == Reply(
             '{"summary":"Test"}', 17, 5
@@ -85,3 +96,28 @@ def test_local_protocol(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
     else:
         with pytest.raises(TimeoutError if status == 429 else Unavailable):
             generate("fixture", "Test", Narrative.model_json_schema(), 10)
+
+
+def test_slow_stream_stops_at_total_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Trickle(httpx.SyncByteStream, httpx.AsyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            for byte in b'{"done":true,"response":"{}"}':
+                time.sleep(0.02)
+                yield bytes([byte])
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for byte in b'{"done":true,"response":"{}"}':
+                await asyncio.sleep(0.02)
+                yield bytes([byte])
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Trickle())
+
+    transport = httpx.MockTransport(respond)
+    sync, asynchronous = httpx.Client, httpx.AsyncClient
+    monkeypatch.setattr(httpx, "Client", lambda **kw: sync(transport=transport, **kw))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: asynchronous(transport=transport, **kw))
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        generate("fixture", "Test", Narrative.model_json_schema(), 0.12)
+    assert time.monotonic() - started < 0.5
