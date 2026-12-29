@@ -34,15 +34,46 @@ docker compose run --rm demo --at 2026-01-06T10:01:00Z --json
 
 Контейнер запускается без сети и доступа к папкам хоста, печатает сводку и завершается. Сервера и открытых портов нет.
 
+## N02 · Проверка графа
+
+Локальный API проверяет структуру сценария и возвращает возможный порядок узлов. Он ничего не сохраняет, не запускает расписание и не обращается к модели. Есть два примера — [граф из ТЗ](examples/brief.json) и [сводка с двумя источниками](examples/morning.json).
+
+В PowerShell из папки проекта запусти сервер одним из двух способов. Для Windows с Python 3.14 и uv используй команду ниже. При первом запуске uv загрузит зависимости.
+
+```powershell
+uv run --locked uvicorn nexus.api:app --host 127.0.0.1 --port 3730 --no-access-log
+```
+
+Для Docker Compose запусти сервис `api`. При первой сборке нужен доступ к образам Python, uv и пакетам PyPI.
+
+```powershell
+docker compose up --build --wait api
+```
+
+Во втором окне PowerShell из той же папки проверь оба графа.
+
+```powershell
+$api = 'http://127.0.0.1:3730/api/v1'
+(Invoke-RestMethod "$api/node-types").nodes.type
+Invoke-RestMethod "$api/workflows/validate" -Method Post -ContentType 'application/json' -InFile examples/brief.json | ConvertTo-Json
+Invoke-RestMethod "$api/workflows/validate" -Method Post -ContentType 'application/json' -InFile examples/morning.json | ConvertTo-Json
+```
+
+В первом ответе ожидай `valid: true` и порядок `start → extract → brief → save`. Во втором узел `join` должен идти после `calendar` и `waiting`. Координаты карточек в этот JSON не входят.
+
+Если сервер не может декодировать тело запроса, он возвращает HTTP 400. При ошибке в синтаксисе JSON или структуре графа получишь HTTP 422. В ответе есть код причины, пояснение, признак возможности повтора и идентификатор запроса. Для ошибки в связи `edge_index` указывает позицию в массиве `edges`, начиная с нуля. Для ошибки узла ищи `node_id` или путь к полю в `path`. [Схема OpenAPI](http://127.0.0.1:3730/api/v1/openapi.json) доступна при работающем сервере.
+
+Остановить локальный процесс можно через Ctrl+C. Для Compose выполни `docker compose --profile api down`.
+
 ## Проверки
 
-Для разработки нужен uv. При первом запуске он загрузит инструменты из `uv.lock`. Первая команда проверяет форматирование, код, типы и тесты. Вторая добавляет сборку и сравнение результатов с Compose.
+Для разработки нужен uv. При первом запуске он загрузит инструменты из `uv.lock`. Первая команда проверяет форматирование, код, типы и тесты, включая запросы к API внутри процесса. Вторая добавляет сборку обоих образов и сравнение результатов демо N01 с Compose. Команды для проверки API по HTTP приведены выше.
 
 ```powershell
 uv run --locked python scripts/check.py
 uv run --locked python scripts/check.py --compose
 ```
 
-[Исходная спецификация](SPEC.md) · [Решения и прогресс](DECISIONS.md) · [Разбор N01](learning/N01/index.md)
+[Исходная спецификация](SPEC.md) · [Решения и прогресс](DECISIONS.md) · [Разбор N01](learning/N01/index.md) · [Разбор N02](learning/N02/index.md)
 
 В этой версии ещё нет исполнения JSON-графа, визуального редактора, расписания и подключения личных данных.

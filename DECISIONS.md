@@ -6,7 +6,7 @@ Egor activated the personal project. Empty directory, no previous checkout, remo
 
 ### N01 · verified · learning pending
 
-Code `0f87913` · [review and evidence](learning/N01/review.md) · [learning handout](learning/N01/index.md). The initial CLI needed stricter timestamp validation and exact elapsed time. The independent recheck closed both findings. Next milestone is N02, node types and graph validation.
+Code `0f87913` · [review and evidence](learning/N01/review.md) · [learning handout](learning/N01/index.md). The initial CLI needed stricter timestamp validation and exact elapsed time. The independent recheck closed both findings.
 
 > Создать Compose, независимый домен, тестовые часы, образцы недели, fake-модель и CLI тестового прогона.
 >
@@ -33,7 +33,9 @@ Six medium ambiguities for later implementation, with working decisions below. R
 | 104 | Reauthorize at source use, artifact access, replay and dispatch. Bind approval to the current grant and exact recipient and payload. |
 | 149 | Before pilot, agree with Egor on seven scheduled slots, usefulness criteria and a second simple workflow without engine edits. Count missed slots. Keep dispatch simulated. Separate actual pilot evidence from the synthetic week. |
 
-## N02 · building · learning pending
+## N02 · verified · learning pending
+
+Code `8c68b60` · [review and evidence](learning/N02/review.md) · [learning handout](learning/N02/index.md). Independent confirmation closed F1 on API error descriptions. N03 is next.
 
 > Сделать реестр, Pydantic-схемы входов, выходов, портов и конфигурации, FastAPI-описание ошибок.
 >
@@ -42,3 +44,7 @@ Six medium ambiguities for later implementation, with working decisions below. R
 1. Define v1 contracts for the compact template and a two-source demo. Keep N01 runnable with the standard library. Restrict source references to bundled demo identifiers.
 2. Provide stateless validation at POST /api/v1/workflows/validate and catalog discovery at GET /api/v1/node-types. The ID-specific draft route depends on N03 storage. No execution, publishing, persistence, real connectors or external effects in N02.
 3. Check the original JSON, invalid graphs, response shapes and both local and Compose entry points. Run independent review and prepare the exercise.
+
+The v1 catalog covers ten types. Schedule configuration belongs to the future schedule resource. Only demo-notes and demo-calendar are accepted as source references. Scopes and retry estimates describe contracts only. An accepted graph has exactly one trigger and at most two mutually independent nodes at any point in its dependency order. A valid order does not authorize or perform any operation.
+
+After two modules the two synthetic checks establish local setup and validation speed only. They do not measure database recovery, visual editing, source permissions or the seven-slot pilot. Keep the original estimate provisional until a durable execution path is timed.
