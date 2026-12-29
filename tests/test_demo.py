@@ -34,7 +34,11 @@ def test_reference_cli_is_repeatable() -> None:
     assert task["title"] == "Review the launch checklist"
     assert NOW - datetime.fromisoformat(task["waiting_since"]) == timedelta(hours=49)
     (event,) = data["meetings"]
-    assert event["source_ref"]["source_id"] == "calendar"
+    assert event["source_ref"] == {
+        "source_id": "calendar",
+        "item_id": "2026-01-06",
+        "revision": 1,
+    }
     assert event["starts_at"] == "2026-01-06T11:00:00+00:00"
 
 
@@ -94,7 +98,23 @@ def test_same_instant_different_offset() -> None:
     assert local.stdout == cli("--json").stdout
 
 
-@pytest.mark.parametrize("at", ["2026-01-06T09:00", "2026-01-12T00:00Z", "bad"])
+def test_human_output_shows_time_beyond_threshold() -> None:
+    result = cli("--at", "2026-01-06T10:01Z")
+    assert result.returncode == 0
+    assert "48h 01m" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        "2026-01-06T09:00",
+        "2026-01-12T00:00Z",
+        "bad",
+        "2026-01-06T09:00:00+00:60",
+        "2026-01-06X09:00Z",
+        "2026-01-06T09:00:00-24:00",
+    ],
+)
 def test_invalid_time(at: str) -> None:
     result = cli("--at", at)
     assert result.returncode == 2
