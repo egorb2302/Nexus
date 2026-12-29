@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "playwright test"
+    "test:browser": "cd .. && uv run --locked python scripts/check_editor.py"
   },
   "dependencies": {
     "@xyflow/react": "13.1.0",

@@ -89,7 +89,7 @@ export function Canvas({ doc, catalog, selected, edge, faulty, disabled, onMove,
     const left = Math.min(...x), top = Math.min(...y)
     const bw = Math.max(...x) - left + width, bh = Math.max(...y) - top + height
     const inset = window.innerWidth > 900 && !vertical ? Math.min(h * 0.16, 110) : 0
-    const z = Math.max(0.06, Math.min(1, (w - 42) / bw, (h - inset - 48) / bh))
+    const z = Math.max(0.06, Math.min(1, (w - 42) / bw, (h - inset - (vertical ? 22 : 48)) / bh))
     void flow.setViewport({ x: (w - bw * z) / 2 - left * z, y: (h + inset - bh * z) / 2 - top * z, zoom: z })
   }
 
@@ -124,6 +124,7 @@ export function Canvas({ doc, catalog, selected, edge, faulty, disabled, onMove,
   }}>
     <ReactFlow<Block> nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={setFlow}
       deleteKeyCode={null} minZoom={0.06} maxZoom={2.2} nodesDraggable={!disabled}
+      zoomOnScroll={false} zoomOnPinch zoomActivationKeyCode="Control"
       nodesConnectable={!disabled} elementsSelectable={false} edgesFocusable nodesFocusable
       onMove={(_, viewport) => setZoom(viewport.zoom)}
       onNodeClick={(_, node) => onSelect(node.id)}

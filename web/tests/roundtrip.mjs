@@ -5,8 +5,10 @@ import { createStep, linkIssue, positions, removeStep, specification } from "../
 import { DraftSession } from "../src/session.ts"
 import daily from "../../examples/daily.json" with { type: "json" }
 
+const port = process.env.NEXUS_TEST_PORT
+assert.ok(port && /^\d+$/.test(port), "Run uv run --locked python scripts/check_editor.py")
 const local = globalThis.fetch
-globalThis.fetch = (path, options) => local(new URL(path, "http://127.0.0.1:3730"), options)
+globalThis.fetch = (path, options) => local(new URL(path, "http://127.0.0.1:" + port), options)
 const catalog = await api.catalog()
 const sources = await api.sources()
 for (const node of daily.nodes) {

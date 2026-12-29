@@ -250,13 +250,16 @@ function Editor({ catalog, session, sources, replace, openError }: Workspace & {
       const key = kind + ":" + name
       const copy = kind === "copy"
       const previous = provisional.current
-      if (!previous || previous.key !== key || (copy && previous.session.read().doc.graph !== doc.graph)
-        || (copy && previous.session.read().doc.layout !== doc.layout)) {
+      if (!previous || previous.key !== key) {
         provisional.current = { key, session: new DraftSession(name, copy ? doc : template(kind)) }
       }
       initial = provisional.current!.session
     }
     const next = await openWorkspace(id, initial)
+    if (initial && create?.kind === "copy") {
+      const previous = initial.read().doc
+      if (previous.graph !== doc.graph || previous.layout !== doc.layout) initial.edit(doc)
+    }
     if (initial && !(await initial.flush())) {
       throw new RequestFailure(initial.read().error ?? { code: "create_failed", message: "Cannot create workflow" })
     }
