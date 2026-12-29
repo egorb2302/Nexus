@@ -65,6 +65,10 @@ class Validated(Contract):
     order: list[str]
 
 
+class ValidatedDraft(Validated):
+    revision: int
+
+
 app = FastAPI(
     title="Nexus",
     version="0.1.0",
@@ -333,12 +337,16 @@ def update_draft(workflow_id: UUID, body: SaveDraft, store: Storage) -> Document
 
 
 @router.post("/workflows/{workflow_id}/validate")
-def validate_draft(workflow_id: UUID, store: Storage) -> Document:
-    draft = store.draft(workflow_id)
+def validate_draft(
+    workflow_id: UUID,
+    store: Storage,
+    expected_revision: Annotated[int | None, Query(ge=1)] = None,
+) -> ValidatedDraft:
+    draft = store.draft(workflow_id, expected_revision)
     graph = Graph.model_validate(draft["graph"])
     order = validate_graph(graph)
     Sources(store).validate(graph)
-    return {"valid": True, "revision": draft["revision"], "order": order}
+    return ValidatedDraft(valid=True, revision=draft["revision"], order=order)
 
 
 @router.post("/workflows/{workflow_id}/publish", status_code=201, response_model=Publication)

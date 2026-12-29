@@ -111,12 +111,16 @@ def validate_graph(graph: Graph) -> list[str]:
         if output.payload is not port.payload:
             raise InvalidGraph(
                 "incompatible_type",
-                f"Expected {port.payload.__name__}, received {output.payload.__name__}",
+                f"{edge.target} expects {port.payload.__name__}, "
+                f"but {edge.source} provides {output.payload.__name__}",
                 target,
                 index,
+                f"edges.{index}.to",
             )
         if port.name in connected[target]:
-            raise InvalidGraph("duplicate_input", "Input already connected", target, index)
+            raise InvalidGraph(
+                "duplicate_input", f"{edge.target} is already connected", target, index
+            )
         if specs[target].exactly_one_input and connected[target]:
             raise InvalidGraph("exclusive_inputs", "Choose exactly one input", target, index)
         connected[target].add(port.name)
