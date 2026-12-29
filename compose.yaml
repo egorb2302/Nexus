@@ -1,9 +1,27 @@
 name: nexus-personal
 services:
   demo:
-    build: .
+    build:
+      context: .
+      target: demo
     network_mode: none
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+  api:
+    profiles: [api]
+    build:
+      context: .
+      target: api
+    ports:
+      - "127.0.0.1:3730:3730"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-B", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3730/api/v1/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5

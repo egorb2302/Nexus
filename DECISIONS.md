@@ -32,3 +32,13 @@ Six medium ambiguities for later implementation, with working decisions below. R
 | 119 | Repair consumes an attempt. All model calls count against a single reserved run budget. Reconcile uncertain effects without automatic resends. |
 | 104 | Reauthorize at source use, artifact access, replay and dispatch. Bind approval to the current grant and exact recipient and payload. |
 | 149 | Before pilot, agree with Egor on seven scheduled slots, usefulness criteria and a second simple workflow without engine edits. Count missed slots. Keep dispatch simulated. Separate actual pilot evidence from the synthetic week. |
+
+## N02 · building · learning pending
+
+> Сделать реестр, Pydantic-схемы входов, выходов, портов и конфигурации, FastAPI-описание ошибок.
+>
+> Контрольный JSON проходит проверку. Неизвестный порт, несовместимый тип и второй корень отклонены.
+
+1. Define v1 contracts for the compact template and a two-source demo. Keep N01 runnable with the standard library. Restrict source references to bundled demo identifiers.
+2. Provide stateless validation at POST /api/v1/workflows/validate and catalog discovery at GET /api/v1/node-types. The ID-specific draft route depends on N03 storage. No execution, publishing, persistence, real connectors or external effects in N02.
+3. Check the original JSON, invalid graphs, response shapes and both local and Compose entry points. Run independent review and prepare the exercise.

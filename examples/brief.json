@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {"id":"start","type":"manual","version":1,"config":{"output":"NoteList"}},
+    {"id":"extract","type":"extract_tasks","version":1,"config":{"maxItems":20}},
+    {"id":"brief","type":"compose_brief","version":1,"config":{"limit":5}},
+    {"id":"save","type":"inbox","version":1,"config":{}}
+  ],
+  "edges": [
+    {"from":"start.out","to":"extract.notes"},
+    {"from":"extract.tasks","to":"brief.tasks"},
+    {"from":"brief.brief","to":"save.item"}
+  ]
+}

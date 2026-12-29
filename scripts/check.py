@@ -21,7 +21,8 @@ def main() -> None:
     run(python, "-m", "mypy", "nexus", "tests", "scripts")
     run(python, "-m", "pytest")
     if args.compose:
-        run("docker", "compose", "config", "--quiet")
+        run("docker", "compose", "--profile", "api", "config", "--quiet")
+        run("docker", "compose", "build", "api")
         run("docker", "compose", "build", "demo")
         for at in ("2026-01-06T09:00Z", "2026-01-11T09:00Z"):
             flags = ("--at", at, "--json")
