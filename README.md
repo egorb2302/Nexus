@@ -364,9 +364,12 @@ $feed = Read-Host 'Вставь адрес с окончанием /api/v1/inbox
 $origin = ([uri]$feed).GetLeftPart([System.UriPartial]::Authority)
 $rows = Invoke-RestMethod $feed
 $rows | Format-Table as_of, status, tasks, events, simulated
-$entry = Invoke-RestMethod "$origin$($rows[1].url)"
+$row = if ($rows.Count -eq 1) { $rows[0] } else { $rows[1] }
+$entry = Invoke-RestMethod "$origin$($row.url)"
 $entry | ConvertTo-Json -Depth 10
-Invoke-RestMethod "$origin$($entry.brief.tasks[0].source_url)"
+if ($entry.brief.tasks.Count) {
+    Invoke-RestMethod "$origin$($entry.brief.tasks[0].source_url)"
+}
 ```
 
 В ленте сначала новые записи. Средняя из трёх соответствует отключённой модели. Для проверки одного сценария используй `--scenario offline`. Порог можно изменить через `--hours 46`. Каждый запуск демо начинает с пустой базы. Адреса работают до завершения скрипта.

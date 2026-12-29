@@ -129,3 +129,21 @@ Use LangChain Core with strict Pydantic validation. The model selects source ind
 Lock the run row in PostgreSQL for every reservation. A background reservation commits before contacting the provider. Unconfirmed calls still consume quota. Enforce run, node, elapsed time and optional fixed-price caps, including retries and a single repair. An unknown price prevents capped runs. Keep technical usage free of prompts and raw responses. Revocation hides usage and purges derived content. Timed retention is still pending.
 
 Local synthetic verification only. No real weights, paid usage, model tools, external delivery or deployment. N08 daily brief is next.
+
+## N08 · verified · learning pending
+
+Code `b0777d1` · [review and evidence](learning/N08/review.md) · [learning handout](learning/N08/index.md).
+
+> Реализация. Собрать список задач, правила сроков, устранение дублей, сводку с источниками, локальный Inbox.
+>
+> Приёмка. Контрольный вторник даёт одну A и встречу. Модель недоступна — видны проверяемые данные.
+
+Use the frozen day at 09:00 UTC. Keep the strict waiting threshold before ranking. Deduplicate by source, item and revision. Compose version 2 sorts by earliest explicit due time, then longest waiting time and source identity. Apply the task cap after ranking. Keep meetings in chronological order independently of the task cap. A deadline equal to the briefing time is still due today.
+
+Add read_notes@3 and extract_tasks@2 for optional timezone-qualified Markdown due_at. Retain the previous port schemas and preserve published contracts. The engine owns timestamps. The model still only selects notes and suggests titles. A failed model preserves explicit facts with partial status. The template permits a partial calendar failure and carries the pinned reason and last successful read. Required notes still fail closed.
+
+Add an explicit local run mode for the single local workspace. Save the brief, narrative, source status and warnings in local_inbox in the same transaction as the step. One record per workspace, run and node. Separate runs can produce multiple entries on a given day. Keep dry_run behavior unchanged. The ordinary feed excludes the background test Inbox. Use a disposable Compose project for the synthetic daily demo.
+
+Filter grants before paginating. Resolve only listed items against pinned revisions after checking access. Owner deletion removes the entry and its Inbox links. Step history remains. Source revocation also purges affected local entries. Keep summaries until owner deletion, revocation or disposal of the demo volume. Stop writers before schema rollback. Local runs, N08 graph contracts or stored due dates block the downgrade.
+
+No automatic schedule, user-selectable zone, visual editor, real provider measurements, private data, production retention or external delivery. N09 scheduling and triggers are next.
