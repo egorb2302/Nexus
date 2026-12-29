@@ -21,7 +21,7 @@ from nexus.storage import Store
 def call(path: str, method: str = "GET", status: int = 200, **body: object) -> Document:
     async def perform() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://local/api/v1/") as c:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1/api/v1/") as c:
             return await c.request(method, path, json=body or None)
 
     result = asyncio.run(perform())
@@ -147,7 +147,9 @@ def test_two_tabs_and_concurrent_publish() -> None:
     def save(tab: int) -> int:
         async def edit() -> int:
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://local/api/v1/") as c:
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://127.0.0.1/api/v1/"
+            ) as c:
                 body = dict(
                     graph=draft["graph"],
                     layout={"brief": {"x": tab, "y": 50}},
@@ -203,3 +205,60 @@ def test_frozen_rows_and_object_scope() -> None:
     different = publish(create()["id"], 1)
     result = call(f"versions/{version['id']}/compare/{different['id']}", status=409)
     assert result["code"] == "different_workflows"
+
+
+def test_local_storage_origin() -> None:
+    async def verify() -> None:
+        transport = httpx.ASGITransport(app=app)
+        url = "http://127.0.0.1:3730/api/v1/workflows"
+        async with httpx.AsyncClient(transport=transport) as client:
+            assert (
+                await client.get(url, headers={"Origin": "http://127.0.0.1:3730"})
+            ).status_code == 200
+            for headers in [{"Host": "example.invalid"}, {"Origin": "https://example.invalid"}]:
+                result = await client.post(
+                    url,
+                    headers=headers,
+                    json={
+                        "graph": json.loads(
+                            Path("examples/brief.json").read_text(encoding="utf-8")
+                        ),
+                        "name": "Origin check",
+                        "idempotency_key": uuid4().hex,
+                    },
+                )
+                assert result.status_code == 403
+                assert result.json()["code"] == "local_only"
+
+    asyncio.run(verify())
+
+
+def test_non_finite_draft() -> None:
+    async def verify() -> None:
+        body = {
+            "graph": json.loads(Path("examples/brief.json").read_text(encoding="utf-8")),
+            "name": "Sample",
+            "idempotency_key": uuid4().hex,
+        }
+        raw = json.dumps(body).replace('"limit": 5', '"limit": 1e309')
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport) as client:
+            response = await client.post(
+                "http://127.0.0.1/api/v1/workflows",
+                content=raw,
+                headers={"content-type": "application/json"},
+            )
+            assert response.status_code == 422
+            assert response.json()["code"] == "invalid_config"
+
+    asyncio.run(verify())
+
+
+def test_nested_graph_error_locations() -> None:
+    draft = create()
+    graph = draft["graph"]
+    graph["edges"][1]["to"] = "broken"
+    args = dict(name="Nested", graph=graph, idempotency_key=uuid4().hex)
+    assert call("workflows", "POST", 422, **args)["edge_index"] == 1
+    del graph["nodes"][2]["config"]
+    assert call("workflows", "POST", 422, **args)["node_id"] == "brief"

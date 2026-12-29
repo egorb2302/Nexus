@@ -23,7 +23,7 @@ from .revisions import (
     draft_data,
     execution_digest,
 )
-from .validation import validate_graph
+from .validation import InvalidGraph, validate_graph
 
 
 class Store:
@@ -42,7 +42,10 @@ class Store:
         return dict(row)
 
     def once(self, operation: str, body: Command, action: Callable[[], Document]) -> Document:
-        fingerprint = digest(body.model_dump(mode="json", by_alias=True))
+        try:
+            fingerprint = digest(body.model_dump(mode="json", by_alias=True))
+        except ValueError:
+            raise InvalidGraph("invalid_config", "Configuration must use finite numbers") from None
         params = {
             "space": self.workspace,
             "op": operation,

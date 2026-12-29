@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -101,11 +102,15 @@ async def body_error(request: Request, error: RequestValidationError) -> JSONRes
         "run_id",
     }
     path = ".".join(str(key) for key in loc if isinstance(key, int) or key in allowed)
+    data = error.body
+    if loc and loc[0] == "graph" and isinstance(data, dict):
+        data = data.get("graph")
+        loc = loc[1:]
     edge = loc[1] if len(loc) > 1 and loc[0] == "edges" and isinstance(loc[1], int) else None
     node_id = None
     if len(loc) > 1 and loc[0] == "nodes" and isinstance(loc[1], int):
         try:
-            node_id = identifier.validate_python(error.body["nodes"][loc[1]]["id"], strict=True)
+            node_id = identifier.validate_python(data["nodes"][loc[1]]["id"], strict=True)
         except KeyError, IndexError, TypeError, ValueError:
             pass
     message = {
@@ -170,7 +175,13 @@ def validate(graph: Graph) -> Validated:
     return Validated(valid=True, order=validate_graph(graph))
 
 
-def transaction() -> Iterator[Store]:
+def transaction(request: Request) -> Iterator[Store]:
+    host = request.headers.get("host", "").lower()
+    origin = request.headers.get("origin")
+    if not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", host) or (
+        origin is not None and origin != f"http://{host}"
+    ):
+        raise StorageError(403, "local_only", "Use the local Nexus API origin")
     try:
         with database().begin() as connection:
             yield Store(connection)
@@ -181,7 +192,7 @@ def transaction() -> Iterator[Store]:
 Storage = Annotated[Store, Depends(transaction, scope="function")]
 router = APIRouter(
     prefix="/api/v1",
-    responses={code: {"model": Problem} for code in (400, 404, 409, 422, 503)},
+    responses={code: {"model": Problem} for code in (400, 403, 404, 409, 422, 503)},
 )
 
 

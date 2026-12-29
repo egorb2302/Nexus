@@ -45,7 +45,9 @@ services:
       - data:/var/lib/postgresql
       - socket:/var/run/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nexus"]
+      test:
+        - CMD-SHELL
+        - 'test "$$(cat /proc/1/comm)" = postgres && pg_isready -U postgres -d nexus'
       interval: 3s
       timeout: 2s
       retries: 10
