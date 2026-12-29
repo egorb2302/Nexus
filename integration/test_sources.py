@@ -179,7 +179,7 @@ def test_revoke_fences_pending_and_purges_history(files: dict[str, str]) -> None
             assert not conn.scalar(text("SELECT count(*) FROM demo_inbox WHERE run_id=:id"), args)
             assert not conn.scalar(
                 text("""SELECT count(*) FROM step_runs
-                                           WHERE run_id=:id AND output IS NOT NULL"""),
+                           WHERE run_id=:id AND (output IS NOT NULL OR narrative IS NOT NULL)"""),
                 args,
             )
     deliver(str(delivery))

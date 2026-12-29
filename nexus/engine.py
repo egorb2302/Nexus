@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -19,6 +20,10 @@ class Outcome:
     output: Any = None
     error_code: str | None = None
     warnings: tuple[str, ...] = ()
+    narrative: str | None = None
+
+
+type ModelStep = Callable[[Node, Document, Outcome], Outcome]
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,7 @@ def evaluate(
     previous: dict[str, Outcome],
     snapshot: Document,
     run_id: str,
+    model: ModelStep | None = None,
 ) -> Outcome:
     inputs: Document = {}
     warnings = []
@@ -174,9 +180,12 @@ def evaluate(
         known = {"notes_unavailable", "calendar_unavailable", "conflicting_source_revision"}
         code = str(error) if str(error) in known else "invalid_step_data"
         return Outcome("failed", error_code=code)
-    return Outcome(
+    result = Outcome(
         "partial" if warnings else "succeeded", port_name, output, warnings=tuple(warnings)
     )
+    if model is not None and spec.effect == "model":
+        return model(node, inputs, result)
+    return result
 
 
 @dataclass(frozen=True)
@@ -186,6 +195,7 @@ class Work:
     run: Document
     node_id: str
     input_digest: str
+    model: ModelStep | None = None
 
     def evaluate(self) -> Outcome:
         return evaluate(
@@ -194,6 +204,7 @@ class Work:
             self.previous,
             self.run["snapshot"],
             str(self.run["run_id"]),
+            self.model,
         )
 
 
@@ -236,4 +247,4 @@ def run_status(plan: Plan, outcomes: dict[str, Outcome]) -> str:
     for node, result in outcomes.items():
         if result.status == "blocked" or (result.status == "failed" and node not in handled):
             return "failed"
-    return "partial" if handled else "succeeded"
+    return "partial" if any(r.status == "partial" for r in outcomes.values()) else "succeeded"

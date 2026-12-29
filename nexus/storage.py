@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from sqlalchemy import Connection, text
 
+from .budget import policy
 from .contracts import Graph
 from .database import DEMO_SPACE, StorageError
 from .registry import Catalog
@@ -176,8 +177,10 @@ class Store:
         if body.dispatch == "background" and os.getenv("NEXUS_QUEUE") != "1":
             raise StorageError(503, "queue_disabled", "Start Nexus with compose.queue.yaml")
         version = self.version(version_id)
+        settings = policy(body)
         sources = Sources(self)
         snapshot = sources.snapshot(Graph.model_validate(version["graph"]), body)
+        snapshot["model"] = settings
         result = self.one(
             """INSERT INTO run_inputs(workspace_id, run_id, workflow_version_id, mode,
                                       input_refs, snapshot, digest)

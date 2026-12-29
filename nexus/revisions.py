@@ -57,7 +57,17 @@ class ConnectSource(Command):
     files: list[Identifier] = Field(min_length=1, max_length=16)
 
 
+class ModelOptions(Contract):
+    profile: Literal["demo", "live"] = "demo"
+    scenario: Literal["normal", "repair", "invalid", "unavailable", "transient"] = "normal"
+    max_calls: int = Field(default=5, ge=1, le=5)
+    max_step_calls: int = Field(default=3, ge=1, le=3)
+    max_cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    max_elapsed_seconds: int = Field(default=300, ge=1, le=3600)
+
+
 class StartRun(Command):
+    model: ModelOptions | None = Field(default=None, exclude_if=lambda value: value is None)
     dispatch: Literal["manual", "background"] = Field(
         default="manual", exclude_if=lambda value: value == "manual"
     )

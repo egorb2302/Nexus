@@ -10,10 +10,12 @@ from pydantic import TypeAdapter
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
+from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
 from .database import StorageError, check_database, database, unavailable
 from .execution import Execution
 from .local_files import SourceFault, allowed, kind
+from .models import FIELDS
 from .registry import Catalog, catalog
 from .responses import (
     AttemptRecord,
@@ -230,6 +232,30 @@ router = APIRouter(
 )
 
 
+@router.get("/model-profiles")
+def model_profiles(store: Storage) -> Document:
+    return {
+        "profiles": profiles(),
+        "fields": FIELDS,
+        "currency": "USD",
+        "default_max_calls": 5,
+        "default_max_step_calls": 3,
+        "timeout_seconds": 60,
+    }
+
+
+@router.get("/runs/{run_id}/usage")
+def model_usage(run_id: UUID, store: Storage) -> Document:
+    run = store.run(run_id)
+    records = calls(store.conn, store.workspace, run_id)
+    return {
+        "trace_id": run_id,
+        "model": run["snapshot"].get("model"),
+        "totals": totals(records),
+        "calls": records,
+    }
+
+
 @router.get("/source-options")
 def options(store: Storage) -> list[Document]:
     return [{"id": key, "kind": kind(path)} for key, path in sorted(allowed().items())]
@@ -380,9 +406,10 @@ def events(
 @router.get("/runs/{run_id}/steps", response_model=list[StepRecord])
 def steps(run_id: UUID, store: Storage) -> list[Document]:
     rows = Execution(store, run_id).steps()
+    records = calls(store.conn, store.workspace, run_id)
     for row in rows:
         row["output_ref"] = f"{run_id}/{row['node_id']}" if row["port"] else None
-        row["usage"] = {"provider_calls": 0, "tokens": 0}
+        row["usage"] = totals([c for c in records if c["node_id"] == row["node_id"]])
     return rows
 
 

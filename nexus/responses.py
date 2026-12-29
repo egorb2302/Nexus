@@ -130,4 +130,5 @@ class StepRecord(BaseModel):
     warnings: list[str]
     error_code: str | None
     created_at: AwareDatetime
-    usage: dict[str, int]
+    narrative: str | None
+    usage: dict[str, int | None]

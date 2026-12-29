@@ -102,7 +102,8 @@ def claim(store: Store, delivery: UUID) -> Attempt | None:
                            AND status='active'"""),
             {**params, "error": error},
         )
-    work = job.prepare(run, CATALOG)
+    token = uuid4()
+    work = job.prepare(run, CATALOG, token)
     if work is None:
         job.close_delivery()
         return None
@@ -110,7 +111,7 @@ def claim(store: Store, delivery: UUID) -> Attempt | None:
         job.transition("failed", "invalid_delivery")
         job.close_delivery()
         return None
-    attempt = Attempt(run_id, uuid4(), number, work)
+    attempt = Attempt(run_id, token, number, work)
     if number > 3 or (error == "step_timeout" and number > 1 + attempt.max_retries):
         commit_result(job, work, Outcome("failed", error_code=error or "attempt_limit"))
         return None

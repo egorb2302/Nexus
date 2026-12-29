@@ -71,8 +71,10 @@ def exercise(client: httpx.Client) -> None:
     assert brief["events"][0]["source_ref"]["source_id"] == calendar
     assert brief["events"][0]["starts_at"] == event["starts_at"]
     print(f"{run} succeeded with {len(get(f'{run}/steps'))} steps. One task and one event.")
+    usage = get(f"{run}/usage")
+    assert usage["totals"]["model_calls"] == 2 and "prototype" not in str(usage).lower()
     post(f"sources/{notes}/revoke")
-    for path in [f"sources/{notes}/items", f"{run}/steps", f"{run}/inbox"]:
+    for path in [f"sources/{notes}/items", f"{run}/steps", f"{run}/inbox", f"{run}/usage"]:
         assert client.get(path).status_code == 403
     assert client.post(start, json={**body, "idempotency_key": "after"}).status_code == 403
     deleted = client.delete(f"sources/{calendar}").raise_for_status().json()

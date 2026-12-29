@@ -234,7 +234,7 @@ class Sources:
             if job.state(lock=True)["status"] in ACTIVE:
                 job.cancel()
             self.conn.execute(
-                text("""UPDATE step_runs SET output=NULL, port=NULL
+                text("""UPDATE step_runs SET output=NULL, port=NULL, narrative=NULL
                         WHERE workspace_id=:space AND run_id=:run"""),
                 job.params,
             )

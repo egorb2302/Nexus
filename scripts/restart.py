@@ -116,6 +116,8 @@ def exercise(client: httpx.Client, compose: list[str]) -> None:
     assert len(attempts) == 10 and len(steps) == 9 and previous == steps[:-1]
     assert attempts[-2]["status"] == "expired" and attempts[-1]["status"] == "completed"
     assert len(inbox) == 1 and inbox[0]["brief"] == steps[-2]["output"]
+    usage = client.get(f"{run}/usage").raise_for_status().json()
+    assert usage["totals"]["model_calls"] == 2 and usage["totals"]["provider_calls"] == 0
     assert len([e for e in read("events") if e["node_id"] == "save"]) == 1
     print(f"{run} recovered. Same receipt, 9 steps, 10 attempts, one Inbox item.")
     override = {

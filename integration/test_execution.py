@@ -7,8 +7,10 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from alembic import command as migrations
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from sqlalchemy.exc import DBAPIError
 
 from nexus.api import app
@@ -70,14 +72,17 @@ def command(path: str, action: str, key: str = "key") -> str:
     return str(result["status"])
 
 
+def check_guard(revision: str, reason: str) -> None:
+    script = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(revision)
+    assert script is not None
+    with database().connect() as conn, Operations.context(MigrationContext.configure(conn)):
+        with pytest.raises(DBAPIError, match=reason):
+            script.module.downgrade()
+
+
 def test_queued_fault_blocks_downgrade() -> None:
     path = prepare(unavailable="calendar")
-    config = Config("alembic.ini")
-    try:
-        with pytest.raises(DBAPIError, match="Incompatible demo inputs"):
-            migrations.downgrade(config, "0002")
-    finally:
-        migrations.upgrade(config, "head")
+    check_guard("0003", "Incompatible demo inputs")
     assert request(path).json()["status"] == "queued"
 
 

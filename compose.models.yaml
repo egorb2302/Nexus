@@ -1,0 +1,30 @@
+x-local-model: &local-model
+  NEXUS_OLLAMA_MODEL: "${NEXUS_OLLAMA_MODEL:?Select a preinstalled local Ollama model}"
+  NEXUS_CALL_MICROS: "${NEXUS_CALL_MICROS:-}"
+services:
+  api:
+    environment: *local-model
+  worker:
+    environment: *local-model
+    networks: [delivery, inference]
+    depends_on:
+      ollama:
+        condition: service_started
+  ollama:
+    image: ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+    profiles: [queue]
+    networks: [inference]
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MODELS: /models
+    volumes:
+      - type: bind
+        source: ./.local/ollama-models
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs: [/root/.ollama]
+networks:
+  inference:
+    internal: true

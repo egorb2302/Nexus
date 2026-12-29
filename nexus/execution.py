@@ -1,3 +1,4 @@
+from dataclasses import replace
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -6,6 +7,7 @@ from sqlalchemy import text
 from .contracts import Graph
 from .database import StorageError
 from .engine import Outcome, Plan, Step, Work, prepare_step, run_status
+from .models import ModelRunner
 from .registry import Catalog
 from .revisions import Document, contracts_for, digest, execution_digest
 from .sources import Sources
@@ -72,8 +74,8 @@ class Execution:
         self.state()
         Sources(self.store).authorize_run(self.run_id)
         rows = self.store.conn.execute(
-            text("""SELECT ordinal, node_id, status, input_digest, port, output, warnings,
-                           error_code, created_at
+            text("""SELECT ordinal, node_id, status, input_digest, port, output, narrative,
+                           warnings, error_code, created_at
                     FROM step_runs WHERE workspace_id=:space AND run_id=:run ORDER BY ordinal"""),
             self.params,
         )
@@ -104,9 +106,9 @@ class Execution:
         result = step.result
         self.store.conn.execute(
             text("""INSERT INTO step_runs(workspace_id, run_id, node_id, ordinal,
-                            status, input_digest, port, output, warnings, error_code)
+                            status, input_digest, port, output, warnings, error_code, narrative)
                     VALUES (:space, :run, :node, :ordinal, :status, :digest, :port,
-                            :output, :warnings, :error)"""),
+                            :output, :warnings, :error, :narrative)"""),
             {
                 **self.params,
                 "node": step.node_id,
@@ -117,6 +119,7 @@ class Execution:
                 "output": Jsonb(result.output),
                 "warnings": Jsonb(result.warnings),
                 "error": result.error_code,
+                "narrative": result.narrative,
             },
         )
         self.store.event(
@@ -135,7 +138,7 @@ class Execution:
             return self.state()
         return self.complete(work, work.evaluate())
 
-    def prepare(self, run: Document, catalog: Catalog) -> Work | None:
+    def prepare(self, run: Document, catalog: Catalog, token: UUID | None = None) -> Work | None:
         if run["status"] != "running":
             self.transition("running")
         try:
@@ -161,6 +164,18 @@ class Execution:
         work = prepare_step(plan, completed, run)
         node = plan.nodes[work.node_id]
         run["snapshot"] = Sources(self.store).materialize(run["snapshot"], node.id, node.type[5:])
+        if settings := run["snapshot"].get("model"):
+            return replace(
+                work,
+                model=ModelRunner(
+                    self.store.workspace,
+                    self.run_id,
+                    settings,
+                    work.input_digest,
+                    token,
+                    self.store.conn if token is None else None,
+                ),
+            )
         return work
 
     def complete(self, work: Work, outcome: Outcome) -> Document:

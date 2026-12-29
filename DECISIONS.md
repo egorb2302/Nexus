@@ -113,3 +113,11 @@ The local owner grants a selected collection of up to sixteen Markdown files or 
 Only the Linux API reads the mounted directory. The worker shares its allowlist and uses persisted revisions. Coordinate API and worker restarts after catalog changes. A disabled selection blocks access until restored. Before replacing the root, revoke existing connections. A revoke or DELETE is permanent for the grant. It cancels outstanding runs and clears affected outputs, Inbox items and source revision payloads in the same transaction. Input snapshots retain IDs, timestamps and revision numbers. Other connections, host files, technical records and backups remain. The local demo retains revision history until revocation or volume removal. Timed retention and backup policy remain necessary before private use.
 
 Upgrade from N05 or start fresh. The unreleased intermediate N06 candidate used disposable databases only. Its earlier revoke receipts lack the current access timestamp and are not an upgrade source. No remote or deployment. N07 model profiles and budget controls are next.
+
+## N07 · Models and costs
+
+> Реализация. Добавить LangChain, Pydantic, профили моделей, резерв бюджета, ограничения шагов, редактированные трассы и fallback.
+>
+> Приёмка. Невалидный ответ даёт контролируемый исход. Два параллельных шага не расходуют одну квоту дважды.
+
+Keep the recorded demo as default. Add an opt-in server-side local model profile. Use LangChain Core and strict Pydantic validation inside model steps. Keep task provenance and dates in the engine. Reserve capacity before each call, including repair. Check concurrency against PostgreSQL. Verify the failure paths without invoking a real model.

@@ -3,10 +3,7 @@ from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
-from alembic import command as migrations
-from alembic.config import Config
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 
 from nexus.database import StorageError, database
 from nexus.delivery import Attempt, Delivery, claim, finish, heartbeat, reserve
@@ -16,7 +13,7 @@ from nexus.execution import Execution
 from nexus.storage import Store
 from nexus.worker import deliver
 
-from .test_execution import command, prepare, request
+from .test_execution import check_guard, command, prepare, request
 
 
 @pytest.fixture(autouse=True)
@@ -89,8 +86,7 @@ def test_lost_publish_replays_and_scopes() -> None:
     assert command(path, "cancel") == "cancelled"
     deliver(str(delivery))
     assert not request(f"{path}/attempts").json()
-    with pytest.raises(DBAPIError, match="Cannot remove background run history"):
-        migrations.downgrade(Config("alembic.ini"), "0003")
+    check_guard("0004", "Cannot remove background run history")
 
 
 def test_lease_fence_and_cancel() -> None:
