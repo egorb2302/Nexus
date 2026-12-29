@@ -8,7 +8,6 @@ import { positions, specification } from "./graph"
 import { StepIcon, titleFor } from "./icons"
 
 const width = 166
-const height = 82
 type Block = Node<{ step: Step; spec: NodeSpec; vertical: boolean; active: boolean }, "block">
 
 function BlockView({ data, isConnectable }: NodeProps<Block>) {
@@ -23,7 +22,7 @@ function BlockView({ data, isConnectable }: NodeProps<Block>) {
         style={vertical ? { left: offset } : { top: offset }} />
     })
   }
-  return <div className={"step-box" + (active ? " is-selected" : "")} data-kind={step.type} title={step.id + " · v" + step.version}>
+  return <div className={"step-box" + (active ? " is-selected" : "") + (vertical ? " vertical" : "")} data-kind={step.type} title={step.id + " · v" + step.version}>
     {ports(spec.input_ports, true)}
     <StepIcon type={step.type} size={34} />
     <span>{titleFor(step.type)}</span>
@@ -57,15 +56,20 @@ export function Canvas({ doc, catalog, selected, edge, faulty, disabled, onMove,
     const xs = all.map(p => p.x), ys = all.map(p => p.y)
     return Math.max(...ys) - Math.min(...ys) > Math.max(...xs) - Math.min(...xs)
   })
+  const height = vertical ? 64 : 82
   const nodes = useMemo(() => doc.graph.nodes.map((step): Block => ({
     id: step.id, type: "block", width, height,
     position: drag?.id === step.id ? drag.position : layout[step.id],
     ariaLabel: titleFor(step.type) + " " + step.id,
     data: { step, spec: specification(catalog, step)!, vertical, active: selected === step.id },
   })), [doc, catalog, selected, layout, drag, vertical])
-  const edges = useMemo(() => doc.graph.edges.map((link, index) => {
+  const edges = useMemo(() => doc.graph.edges.flatMap((link, index) => {
     const [source, sourceHandle] = link.from.split(".")
     const [target, targetHandle] = link.to.split(".")
+    const from = doc.graph.nodes.find(n => n.id === source)
+    const to = doc.graph.nodes.find(n => n.id === target)
+    if (!from || !to || !specification(catalog, from)?.output_ports.some(p => p.name === sourceHandle)
+      || !specification(catalog, to)?.input_ports.some(p => p.name === targetHandle)) return []
     const color = faulty === index ? "#a03821" : edge === index ? "#213b2d" : "#7c985c"
     return {
       id: String(index), source, sourceHandle, target, targetHandle, type: "smoothstep",
@@ -74,7 +78,7 @@ export function Canvas({ doc, catalog, selected, edge, faulty, disabled, onMove,
       markerEnd: { type: MarkerType.Arrow, width: 6, height: 6, color, strokeWidth: 3 },
       interactionWidth: 24,
     }
-  }), [doc.graph.edges, edge, faulty])
+  }), [doc.graph, catalog, edge, faulty])
 
   function fit() {
     if (!container.current || !flow) return

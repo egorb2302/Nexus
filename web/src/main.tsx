@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
 import { Check, ChevronDown, Menu, Plus, Redo2, Undo2, X } from "lucide-react"
 import daily from "../../examples/daily.json"
-import { api } from "./api"
+import { api, RequestFailure } from "./api"
 import { Canvas } from "./Canvas"
 import type { Catalog, Graph, Link, NodeSpec, Position, Snapshot, Source, Workflow } from "./contracts"
 import { createStep, linkIssue, positions, removeStep, specification } from "./graph"
@@ -26,29 +26,42 @@ function template(kind: string): Snapshot {
   const grid = [[0, 1], [1, 0], [1, 2], [2, 0], [3, 0], [4, 1], [5, 1], [6, 1], [7, 1]]
   const layout = Object.fromEntries(daily.nodes.map(({ id }, index) => {
     const [col, row] = grid[index]
-    return [id, compact ? { x: row * 116, y: col * 128 } : { x: col * 222, y: row * 135 }]
+    return [id, compact ? { x: row * 110, y: col * 94 } : { x: col * 222, y: row * 135 }]
   }))
   return { graph: daily as Graph, layout }
 }
 
-type Workspace = { catalog: Catalog; sources: Source[]; session: DraftSession }
+type Workspace = { catalog: Catalog; sources: Source[]; session: DraftSession; openError?: string }
 
 async function openWorkspace(id?: string, initial?: DraftSession): Promise<Workspace> {
   const [catalog, list, sources] = await library()
   if (initial) return { catalog, sources, session: initial }
-  const choice = id ?? list.find(w => w.id === localStorage.getItem(lastWorkflow))?.id ?? list[0]?.id
-  const draft = choice && await api.draft(choice)
-  const session = draft ? new DraftSession(draft.name, draft) : new DraftSession("Daily briefing", template("daily"))
-  return { catalog, session, sources }
+  const choice = id ?? list.find(w => w.id === sessionStorage.getItem(lastWorkflow))?.id
+    ?? list.find(w => w.id === localStorage.getItem(lastWorkflow))?.id ?? list[0]?.id
+  const example = () => new DraftSession("Daily briefing", template("daily"))
+  if (choice) {
+    try {
+      const draft = await api.draft(choice)
+      return { catalog, sources, session: new DraftSession(draft.name, draft) }
+    } catch (e) {
+      if (id) throw e
+      return {
+        catalog, sources, session: example(),
+        openError: asProblem(e).message,
+      }
+    }
+  }
+  return { catalog, session: example(), sources }
 }
 
-function WorkflowDialog({ onPick, close }: {
-  onPick: (id?: string, session?: DraftSession) => Promise<void>
+function WorkflowDialog({ onPick, close, initialMessage }: {
+  onPick: (id?: string, create?: { name: string; kind: string }) => Promise<void>
   close: () => void
+  initialMessage?: string
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [items, setItems] = useState<Workflow[]>()
-  const [message, setMessage] = useState("")
+  const [message, setMessage] = useState(initialMessage ?? "")
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState("")
   const [kind, setKind] = useState("schedule")
@@ -59,7 +72,7 @@ function WorkflowDialog({ onPick, close }: {
   async function pick(id?: string) {
     setBusy(true)
     try {
-      await onPick(id, id ? undefined : new DraftSession(name.trim(), template(kind)))
+      await onPick(id, id ? undefined : { name: name.trim(), kind })
     } catch (e) {
       setMessage(asProblem(e).message)
       setBusy(false)
@@ -86,17 +99,18 @@ function WorkflowDialog({ onPick, close }: {
   </dialog>
 }
 
-function Editor({ catalog, session, sources, replace }: Workspace & { replace: (value: Workspace) => void }) {
+function Editor({ catalog, session, sources, replace, openError }: Workspace & { replace: (value: Workspace) => void }) {
   const state = useSyncExternalStore(session.subscribe, session.read)
   const { doc, identity, saving, pending, dirty, result, error } = state
   const { graph } = doc
   const [selected, setSelected] = useState<string | undefined>(() => narrow() ? undefined : graph.nodes.find(n => n.id === "waiting")?.id)
   const [edge, setEdge] = useState<number>()
   const [palette, setPalette] = useState(!narrow())
-  const [dialog, setDialog] = useState(false)
+  const [dialog, setDialog] = useState(!!openError)
   const [busy, setBusy] = useState(false)
   const [invalid, setInvalid] = useState(false)
   const [warning, setWarning] = useState("")
+  const provisional = useRef<{ key: string; session: DraftSession } | null>(null)
   const active = graph.nodes.find(n => n.id === selected)
   const issue = warning || error?.message
   const conflict = error?.code === "stale_revision"
@@ -104,12 +118,16 @@ function Editor({ catalog, session, sources, replace }: Workspace & { replace: (
   const blocked = disabled || invalid
   const coords = positions(doc)
   const faulty = error?.edge_index
+  const rejected = faulty === undefined ? undefined : graph.edges[faulty]
   const currentEdge = edge === undefined ? undefined : graph.edges[edge]
   const status = saving ? "Saving" : dirty ? "Unsaved" : identity ? "Saved" : "Save"
 
   useEffect(() => {
-    if (identity) localStorage.setItem(lastWorkflow, identity.id)
-  }, [identity])
+    if (identity) {
+      sessionStorage.setItem(lastWorkflow, identity.id)
+      localStorage.setItem(lastWorkflow, identity.id)
+    }
+  }, [identity?.id])
   useEffect(() => {
     document.title = session.name + " · Nexus"
     document.documentElement.classList.add("is-ready")
@@ -225,9 +243,23 @@ function Editor({ catalog, session, sources, replace }: Workspace & { replace: (
     } finally { setBusy(false) }
   }
 
-  async function open(id?: string, initial?: DraftSession) {
+  async function open(id?: string, create?: { name: string; kind: string }) {
+    let initial: DraftSession | undefined
+    if (create) {
+      const { name, kind } = create
+      const key = kind + ":" + name
+      const copy = kind === "copy"
+      const previous = provisional.current
+      if (!previous || previous.key !== key || (copy && previous.session.read().doc.graph !== doc.graph)
+        || (copy && previous.session.read().doc.layout !== doc.layout)) {
+        provisional.current = { key, session: new DraftSession(name, copy ? doc : template(kind)) }
+      }
+      initial = provisional.current!.session
+    }
     const next = await openWorkspace(id, initial)
-    if (initial && !(await initial.flush())) throw new Error("Cannot create workflow")
+    if (initial && !(await initial.flush())) {
+      throw new RequestFailure(initial.read().error ?? { code: "create_failed", message: "Cannot create workflow" })
+    }
     replace(next)
   }
 
@@ -236,7 +268,7 @@ function Editor({ catalog, session, sources, replace }: Workspace & { replace: (
     if (!copy && dirty && !confirm("Discard local changes and load the saved revision?")) return
     setBusy(true)
     try {
-      if (copy) await open(undefined, new DraftSession(session.name.slice(0, 118) + " (copy)", doc))
+      if (copy) await open(undefined, { name: session.name.slice(0, 118) + " (copy)", kind: "copy" })
       else await open(identity.id)
     } catch (e) { setWarning(asProblem(e).message) }
     finally { setBusy(false) }
@@ -294,7 +326,12 @@ function Editor({ catalog, session, sources, replace }: Workspace & { replace: (
         <button aria-label="Close connection" onClick={() => select()}><X /></button>
       </div>}
       {(issue || result) && <div role={issue ? "alert" : "status"} className={"notice" + (issue ? " problem" : "")}>
-        <span>{issue || result?.text}</span>
+        <span>
+          {!warning && error?.node_id && !rejected && <strong>{error.node_id} · </strong>}
+          {issue || result?.text}
+          {!warning && rejected && <small className="bad-link">{rejected.from} → {rejected.to}</small>}
+        </span>
+        {!warning && rejected && <button disabled={blocked} onClick={() => remove(undefined, faulty)}>Disconnect</button>}
         {conflict ? <>
           <button onClick={() => resolveConflict(true)} disabled={blocked}>Save a copy</button>
           <button onClick={() => resolveConflict(false)} disabled={blocked}>Reload</button>
@@ -302,7 +339,8 @@ function Editor({ catalog, session, sources, replace }: Workspace & { replace: (
         {warning && <button aria-label="Dismiss" onClick={() => setWarning("")}><X /></button>}
       </div>}
     </div>
-    {dialog && <WorkflowDialog onPick={open} close={() => setDialog(false)} />}
+    {dialog && <WorkflowDialog initialMessage={openError && !identity ? "Could not open the saved draft. " + openError : undefined}
+      onPick={open} close={() => setDialog(false)} />}
   </main>
 }
 

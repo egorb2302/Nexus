@@ -111,15 +111,77 @@ test("two tabs can keep both drafts after a conflict", async ({ page, context })
   await saved(page)
   await button(other, "Decrease hours").click()
   await expect(other.locator(".notice")).toContainText("Draft changed")
+  await loseCreateResponse(other)
+  await button(other, "Save a copy").click()
+  await expect(other.locator(".notice")).toContainText("Cannot reach")
   await button(other, "Save a copy").click()
   await expect(other.locator("h1")).toContainText("(copy)")
   await expect(other.getByLabel("Hours", {exact:true})).toHaveValue("47")
   const original = await (await page.request.get(path)).json()
   expect(original.graph.nodes.find((n:{id:string}) => n.id === "waiting").config.hours).toBe(49)
+  const items = await (await page.request.get("/api/v1/workflows")).json()
+  expect(items.filter((w: { name:string }) => w.name === original.name + " (copy)")).toHaveLength(1)
+  await page.reload()
+  await expect(page.locator("h1")).toHaveText(original.name)
+  await expect(page.getByLabel("Hours", {exact:true})).toHaveValue("49")
 })
 
-test("phone touch selection and narrow viewport fit", async ({ browser }) => {
-  const page = await browser.newPage({ baseURL:"http://127.0.0.1:3730", hasTouch:true, viewport:{ width:375, height:812 } })
+async function loseCreateResponse(page: Page) {
+  let lost = false
+  await page.route("**/api/v1/workflows", async route => {
+    if (lost || route.request().method() !== "POST") return route.continue()
+    lost = true
+    const response = await route.fetch()
+    expect(response.status()).toBe(201)
+    await route.abort("failed")
+  })
+}
+
+test("retry a lost creation receipt without duplicating the draft", async ({ page }) => {
+  await page.goto("/editor/")
+  await loseCreateResponse(page)
+  await button(page,"Workflows").click()
+  const name = "Retry " + crypto.randomUUID().slice(0, 8)
+  await page.getByLabel("Name", {exact:true}).fill(name)
+  await button(page, "Create workflow").click()
+  await expect(page.getByRole("alert")).toContainText("Cannot reach")
+  await button(page, "Create workflow").click()
+  await expect(page.locator("h1")).toHaveText(name)
+  const items = await (await page.request.get("/api/v1/workflows")).json()
+  expect(items.filter((w: { name:string }) => w.name === name)).toHaveLength(1)
+})
+
+test("repair an invisible draft edge even when both nodes are missing", async ({ page }) => {
+  const path = await create(page)
+  const { graph, revision } = await (await page.request.get(path)).json()
+  graph.edges.push({ from:"absent.out", to:"gone.tasks" })
+  const put = await page.request.put(path, { data: {
+    graph, expected_revision: revision, idempotency_key: crypto.randomUUID(),
+  } })
+  expect(put.ok()).toBeTruthy()
+  await page.reload()
+  await button(page,"Validate").click()
+  await expect(page.getByRole("alert")).toContainText("absent.out → gone.tasks")
+  await button(page,"Disconnect").click()
+  await button(page,"Publish").click()
+  await expect(page.locator(".notice")).toHaveText("Published version 1")
+})
+
+test("a failed startup draft leaves the other workflows accessible", async ({ page }) => {
+  await create(page)
+  const name = await page.locator("h1").innerText()
+  await page.route("**/workflows/*/draft", route => route.fulfill({
+    status: 422, json: { code:"unsupported_number", message:"Cannot read this number exactly" },
+  }), { times: 1 })
+  await page.reload()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByRole("alert")).toContainText("Cannot read this number")
+  await page.getByRole("dialog").getByRole("button", {name: new RegExp(name)}).click()
+  await expect(page.locator("h1")).toHaveText(name)
+})
+
+test("phone touch selection and narrow viewport fit", async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, hasTouch:true, viewport:{ width:375, height:812 } })
   await create(page)
   for (const [width, height] of [[320,667],[375,812],[768,980]]) {
     await page.setViewportSize({ width, height })

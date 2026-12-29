@@ -103,6 +103,9 @@ h1 {font-weight:500;letter-spacing:-.04em;font-size:clamp(36px,3.35vw,64px);line
 .step-box[data-kind="deduplicate"] {font-size:19px;gap:6px}
 .step-box[data-kind="deduplicate"] svg {width:27px}
 .step-box[data-kind="condition"],.step-box[data-kind="schedule"] {font-size:21px}
+.step-box.vertical {font-size:24px;padding:3px 6px;line-height:1}
+.step-box.vertical svg {display:none}
+.bad-link {display:block;font:13px var(--sans);margin-top:4px}
 .step-box.is-selected {background:var(--lime)}
 .step-box.is-selected::before {
   content:"";position:absolute;inset:-14px;pointer-events:none;

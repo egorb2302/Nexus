@@ -42,6 +42,11 @@ button:enabled:active {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lime) 58%, currentColor);
   }
 
+  .history button:disabled:hover {
+    cursor: not-allowed;
+    background-color: #ffffff19;
+  }
+
   .react-flow__node:hover .step-box:not(.is-selected) {
     background-color: color-mix(in srgb, var(--paper) 93%, var(--ink));
   }
