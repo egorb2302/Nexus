@@ -1,4 +1,4 @@
-# N10 · server and headless editor checkpoint
+# N10 · visual workflow editor
 
 2026-12-30 · [SPEC.md](../../SPEC.md) v0.1 · branch `agent/codex-nexus` · tested code `fd04845c368ff8d5ca9636e41cef56dede9e28f1`. Local personal scope. Synthetic data only. No external delivery, paid model calls, deployment or private data.
 
@@ -17,6 +17,16 @@ Independent confirmation closed all three fixes and identified a remaining inabi
 
 Independent review of `7d96b59..fd04845` confirmed exact restoration of the four integer fields under Node 24 and closed the residual with no new findings.
 
-## Remaining scope
+## Editor and browser acceptance
 
-Egor chose comp A. The local front hook rejected the asynchronous pick as prompt evidence and blocked writing web/index.html. The React Flow screen, browser build, mounted asset check, mobile and desktop workflow, visual review and owner exercise are pending. This checkpoint does not close N10.
+Egor confirmed A in plain chat. Local UI range `8601961..828639ed35b6e0447feffc94bec97a008793e144`. The built React Flow editor is served from the API origin at /editor/ with a redirect from / when mounted. No remote, account credentials or model access are needed. TypeScript, Vite, 8 Node tests, Ruff, mypy, 115 Python tests and 82 PostgreSQL integration tests passed. Vite reported dependency directive warnings and a 504 kB minified chunk (166 kB gzip). No browser runtime errors in the full capture.
+
+[Isolated browser runner](../../scripts/check_editor.py) mounted the build on a random loopback port and removed its temporary database, network and containers. The [client round trip](../../web/tests/roundtrip.mjs) published revision 3 of caee76f5 as 42b56d58 and replayed the same receipt. [Eight Playwright tests](../../web/tests/editor.spec.ts) passed on Edge in 21.9 seconds. They exercised numeric input, dragging, undo/redo, layout restoration, workflow creation from a manual trigger, type mismatch and reconnection, publishing, two-tab conflict recovery, lost responses, hidden-edge repair, startup failure recovery, deliberate zoom and touch. Settings come from the registry. The API rejects unrecognized keys before persistence.
+
+Independent review of `d091a6e` raised four medium issues. Changes at `893838d` preserved tab selection and provisional create requests, exposed missing edges by validation index and kept the picker accessible on load errors. Confirmation found a remaining copy retry risk after intervening edits. At `828639e` the same provisional session replays its pending command before saving the latest edit. The regression checks a single copy with 46 hours after reload and the original with 49. Independent review confirmed the fix and test isolation. The remaining README finding was corrected to use the temporary test runner.
+
+## Visual evidence and limits
+
+The first finish pass requested a full capture. The next pass found runaway wheel zoom, small phone labels and missing state evidence. Ordinary wheel input now preserves zoom. The narrow composition uses larger type, and the laptop palette fits all groups. The independent final pass returned SHIP after reviewing the 1536 × 1024 reproduction, five viewport sizes, hover and scroll frames, validation, conflict, picker and mobile controls.
+
+Automated front-check remains failed on F2 (no X links in this private utility) and G1 (centered command bar and inset heading in the chosen comp). No fake social links or layout substitution. All five widths, 320, 375, 1280, 1440 and 1920, had zero horizontal overflow. Evidence is local under `.impeccable/review/`. No visual gate pass, design acceptance, remote deployment or owner practice is claimed.

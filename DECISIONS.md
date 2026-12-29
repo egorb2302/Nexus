@@ -166,8 +166,10 @@ Automatic runs use recorded model responses. Graphs with Inbox use explicit loca
 
 N10 visual editor is next. No frontend or live release is part of N09.
 
-## N10 · Editor in progress
+## N10 · Local visual editor
 
 Owner selected decision A, the drafting table. Use React Flow with the versioned registry and preserve the original graph and layout as separate fields. Positive integer schemas can reference local definitions. Connected source nodes store a granted source ID. Keep client history in memory, limit it to 80 undo steps, and debounce saves by 550 ms. Retry an ambiguous save using its exact original command before writing newer changes. Require a deliberate conflict resolution on stale revisions. Validation supports an optional expected_revision query. Publication always checks its own revision and produces a local version only.
 
-One editor publication key per workflow and revision prevents duplicate versions after a lost response and reload. Preserve large integer properties through BigInt and raw JSON number tokens. Refuse lossy edits if the runtime lacks exact token support. The optional compose.editor.yaml mounts a built web/dist read-only at the same origin. Serving /editor/ is conditional on index.html at API startup. The headless client tests use a disposable PostgreSQL stack and the existing loopback API. UI and browser acceptance remain open.
+One editor publication key per workflow and revision prevents duplicate versions after a lost response and reload. Preserve large integer properties through BigInt and raw JSON number tokens. Refuse lossy edits if the runtime lacks exact token support. The optional compose.editor.yaml mounts a built web/dist read-only at the same origin. Serving /editor/ and the root redirect are conditional on index.html at API startup.
+
+Open the last selected workflow for the tab, then the last selected workflow on the device. Fall back to the latest draft. In an empty workspace show a synthetic, unsaved Daily briefing with all nine nodes. New phone examples use a vertical layout. Persist graph coordinates but leave viewport, selection and local history out of the workflow. Recover a lost create receipt with the same command key before saving newer copy edits. Browser and API checks use a disposable Compose stack. See learning/N10/review.md for evidence and outstanding visual checks. No external publication, scheduling, model invocation or Inbox delivery is triggered by editing.
