@@ -49,7 +49,9 @@ The v1 catalog covers ten types. Schedule configuration belongs to the future sc
 
 After two modules the two synthetic checks establish local setup and validation speed only. They do not measure database recovery, visual editing, source permissions or the seven-slot pilot. Keep the original estimate provisional until a durable execution path is timed.
 
-## N03 · building · learning pending
+## N03 · verified · learning pending
+
+Code `9504e80` · [review and evidence](learning/N03/review.md) · [learning handout](learning/N03/index.md). Independent confirmation closed F1–F4. N04 graph execution is next.
 
 > Проектировать миграции, черновик, immutable publish, сравнение версий, снимки входов и отказ устаревшей правке.
 >
@@ -58,3 +60,10 @@ After two modules the two synthetic checks establish local setup and validation 
 1. Use PostgreSQL, Alembic and SQLAlchemy. Keep one local synthetic workspace selected by server configuration. No client-supplied workspace or real inputs. No database port on the host for the persistent installation.
 2. Save typed drafts with optimistic revision checks. Revalidate under a workflow row lock at publication. Freeze used contracts, graph and layout. Compare versions and exercise concurrent writers with independent connections.
 3. Persist dry-run requests and immutable demo inputs. Prove a queued run still reads v1 after v2. Execution belongs to N04, queue delivery to N05. Test upgrades and restarts, then request independent review.
+
+### Storage boundaries
+
+- The single local demo owner owns workflows, commands, versions, runs and run_inputs. The server selects the workspace. All state in these tables is synthetic and retained for the life of this demo volume. Resetting that volume removes all five tables and the command history. No real data, automatic backups, or personal storage share this volume. Add retention and source erasure before accepting private data.
+- The Compose API uses a private Unix socket, with the PostgreSQL network disabled. Local trust and the bootstrap database role are limited to this demonstration. A future personal installation needs separate migration and application privileges and an authenticated owner before importing private data.
+- A draft can have incomplete wiring. Closed node configurations are enforced when saving. Publication revalidates the full graph under the workflow lock. The latest number identifies the current publication. Node and edge array order and layout are excluded from the execution digest. Frozen metadata includes used port schemas, versioned node contracts and the recorded model revision. Future handlers must retain the semantics of each released type/version.
+- API command keys are scoped to this owner workspace, operation and target. The successful response is committed atomically with the mutation. Identical retries return the original receipt, including its initial status. Read the current run separately. Immutable inputs and mutable run status have distinct rows.
