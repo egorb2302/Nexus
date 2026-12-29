@@ -23,9 +23,8 @@ class InvalidGraph(Exception):
         self.path = path
 
 
-def resolve_nodes(graph: Graph) -> tuple[dict[str, NodeType], str]:
+def draft_types(graph: Graph) -> dict[str, NodeType]:
     specs = {}
-    root = None
     for index, node in enumerate(graph.nodes):
         if node.id in specs:
             raise InvalidGraph("duplicate_node", "Node ID must be unique", node.id)
@@ -44,11 +43,18 @@ def resolve_nodes(graph: Graph) -> tuple[dict[str, NodeType], str]:
             raise InvalidGraph(
                 "invalid_config", "Configuration does not match the node schema", node.id, path=path
             ) from None
-        if spec.trigger:
+        specs[node.id] = spec
+    return specs
+
+
+def resolve_nodes(graph: Graph) -> tuple[dict[str, NodeType], str]:
+    specs = draft_types(graph)
+    root = None
+    for node in graph.nodes:
+        if specs[node.id].trigger:
             if root is not None:
                 raise InvalidGraph("multiple_triggers", "Only one trigger is allowed", node.id)
             root = node.id
-        specs[node.id] = spec
     if root is None:
         raise InvalidGraph("missing_trigger", "A trigger is required")
     return specs, root

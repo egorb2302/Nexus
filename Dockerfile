@@ -8,9 +8,11 @@ RUN uv sync --locked --no-dev --no-build --no-cache
 
 FROM base AS api
 COPY --from=dependencies /app/.venv .venv
+COPY alembic.ini ./
+COPY migrations/ migrations/
 COPY nexus/ nexus/
 USER 10001:10001
-ENTRYPOINT [".venv/bin/python", "-B", "-m", "uvicorn", "nexus.api:app", "--host", "0.0.0.0", "--port", "3730", "--no-access-log"]
+ENTRYPOINT [".venv/bin/python", "-B", "-m", "nexus.server"]
 
 FROM base AS demo
 COPY nexus/ nexus/

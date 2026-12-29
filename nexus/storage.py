@@ -1,0 +1,204 @@
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID, uuid4
+
+from fastapi.encoders import jsonable_encoder
+from psycopg.types.json import Jsonb
+from sqlalchemy import Connection, text
+
+from .contracts import Graph
+from .database import DEMO_SPACE, StorageError
+from .registry import Catalog
+from .revisions import (
+    Command,
+    CreateWorkflow,
+    Document,
+    Publish,
+    SaveDraft,
+    StartRun,
+    capture,
+    contracts_for,
+    differences,
+    digest,
+    draft_data,
+    execution_digest,
+)
+from .validation import validate_graph
+
+
+class Store:
+    def __init__(self, conn: Connection, workspace: UUID = DEMO_SPACE):
+        self.conn = conn
+        self.workspace = workspace
+
+    def one(self, sql: str, **params: Any) -> Document:
+        row = (
+            self.conn.execute(text(sql), {"space": self.workspace, **params})
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise StorageError(404, "not_found", "Object not found")
+        return dict(row)
+
+    def once(self, operation: str, body: Command, action: Callable[[], Document]) -> Document:
+        fingerprint = digest(body.model_dump(mode="json", by_alias=True))
+        params = {
+            "space": self.workspace,
+            "op": operation,
+            "key": body.idempotency_key,
+            "fingerprint": fingerprint,
+        }
+        inserted = self.conn.scalar(
+            text("""
+                INSERT INTO commands(workspace_id, operation, command_key, fingerprint, response)
+                VALUES (:space, :op, :key, :fingerprint, '{}'::jsonb)
+                ON CONFLICT DO NOTHING RETURNING true
+            """),
+            params,
+        )
+        if not inserted:
+            saved = self.one(
+                """SELECT response, fingerprint FROM commands
+                   WHERE workspace_id=:space AND operation=:op AND command_key=:key""",
+                **params,
+            )
+            if saved["fingerprint"] != fingerprint:
+                raise StorageError(409, "key_conflict", "Key was used with a different request")
+            return dict(saved["response"])
+        result: Document = jsonable_encoder(action())
+        self.conn.execute(
+            text("""UPDATE commands SET response=:result
+                    WHERE workspace_id=:space AND operation=:op AND command_key=:key"""),
+            {**params, "result": Jsonb(result)},
+        )
+        return result
+
+    def workflows(self) -> list[Document]:
+        rows = self.conn.execute(
+            text("""SELECT w.id, w.name, w.revision, w.updated_at,
+                        (SELECT v.id FROM versions v WHERE v.workspace_id=w.workspace_id
+                         AND v.workflow_id=w.id ORDER BY number DESC LIMIT 1) AS published_id
+                    FROM workflows w WHERE w.workspace_id=:space
+                    ORDER BY w.updated_at DESC, w.id"""),
+            {"space": self.workspace},
+        )
+        return [dict(row) for row in rows.mappings()]
+
+    def create(self, body: CreateWorkflow) -> Document:
+        data = draft_data(body.graph, jsonable_encoder(body.layout))
+        return self.one(
+            """INSERT INTO workflows(workspace_id, id, name, graph, layout)
+               VALUES (:space, :id, :name, :graph, :layout)
+               RETURNING id, name, revision, graph, layout, updated_at""",
+            id=uuid4(),
+            name=body.name,
+            graph=Jsonb(data["graph"]),
+            layout=Jsonb(data["layout"]),
+        )
+
+    def draft(self, workflow_id: UUID, expected: int | None = None) -> Document:
+        sql = """SELECT id, name, revision, graph, layout, updated_at
+                 FROM workflows WHERE workspace_id=:space AND id=:id"""
+        row = self.one(sql + (" FOR UPDATE" if expected is not None else ""), id=workflow_id)
+        if expected is not None and row["revision"] != expected:
+            raise StorageError(409, "stale_revision", "Draft changed. Reload before retrying")
+        return row
+
+    def save(self, workflow_id: UUID, body: SaveDraft) -> Document:
+        current = self.draft(workflow_id, body.expected_revision)
+        if body.layout is None:
+            ids = {node.id for node in body.graph.nodes}
+            layout = {key: pos for key, pos in current["layout"].items() if key in ids}
+        else:
+            layout = jsonable_encoder(body.layout)
+        data = draft_data(body.graph, layout)
+        return self.one(
+            """UPDATE workflows SET graph=:graph, layout=:layout, revision=revision+1,
+                   updated_at=clock_timestamp()
+               WHERE workspace_id=:space AND id=:id
+               RETURNING id, name, revision, graph, layout, updated_at""",
+            id=workflow_id,
+            graph=Jsonb(data["graph"]),
+            layout=Jsonb(layout),
+        )
+
+    def publish(self, workflow_id: UUID, body: Publish, catalog: Catalog) -> Document:
+        draft = self.draft(workflow_id, body.expected_revision)
+        graph = Graph.model_validate(draft["graph"])
+        validate_graph(graph)
+        contracts = contracts_for(graph, catalog)
+        return self.one(
+            """INSERT INTO versions(workspace_id, id, workflow_id, number, draft_revision,
+                                    graph, layout, contracts, digest)
+               SELECT :space, :id, :workflow, COALESCE(max(number), 0)+1, :revision,
+                      :graph, :layout, :contracts, :digest
+               FROM versions WHERE workspace_id=:space AND workflow_id=:workflow
+               RETURNING id, workflow_id, number, draft_revision, digest, created_at""",
+            id=uuid4(),
+            workflow=workflow_id,
+            revision=draft["revision"],
+            graph=Jsonb(draft["graph"]),
+            layout=Jsonb(draft["layout"]),
+            contracts=Jsonb(contracts),
+            digest=execution_digest(draft["graph"], contracts),
+        )
+
+    def versions(self, workflow_id: UUID) -> list[Document]:
+        self.draft(workflow_id)
+        rows = self.conn.execute(
+            text("""SELECT id, workflow_id, number, draft_revision, digest, created_at
+                    FROM versions WHERE workspace_id=:space AND workflow_id=:workflow
+                    ORDER BY number DESC"""),
+            {"space": self.workspace, "workflow": workflow_id},
+        )
+        return [dict(row) for row in rows.mappings()]
+
+    def version(self, version_id: UUID) -> Document:
+        return self.one(
+            """SELECT id, workflow_id, number, draft_revision, digest, created_at, graph,
+                      layout, contracts FROM versions WHERE workspace_id=:space AND id=:id""",
+            id=version_id,
+        )
+
+    def compare(self, version_id: UUID, other_id: UUID) -> Document:
+        left, right = self.version(version_id), self.version(other_id)
+        if left["workflow_id"] != right["workflow_id"]:
+            raise StorageError(409, "different_workflows", "Select versions of the same workflow")
+        return differences(left, right)
+
+    def start(self, version_id: UUID, body: StartRun) -> Document:
+        self.version(version_id)
+        snapshot = capture(body.input_refs[0])
+        result = self.one(
+            """INSERT INTO run_inputs(workspace_id, run_id, workflow_version_id, mode,
+                                      input_refs, snapshot, digest)
+               VALUES (:space, :id, :version, :mode, :refs, :snapshot, :digest)
+               RETURNING run_id, workflow_version_id, mode, digest AS input_digest, created_at""",
+            id=uuid4(),
+            version=version_id,
+            mode=body.mode,
+            refs=Jsonb(jsonable_encoder(body.input_refs)),
+            snapshot=Jsonb(snapshot),
+            digest=digest(snapshot),
+        )
+        result.update(
+            self.one(
+                """INSERT INTO runs(workspace_id, run_id) VALUES (:space, :id)
+                   RETURNING status""",
+                id=result["run_id"],
+            )
+        )
+        return result
+
+    def run(self, run_id: UUID) -> Document:
+        return self.one(
+            """SELECT r.run_id, r.workflow_version_id, r.mode, r.input_refs, r.snapshot,
+                      r.digest AS input_digest, r.created_at, v.number, v.digest,
+                      v.graph, v.contracts, s.status
+               FROM run_inputs r JOIN runs s USING (workspace_id, run_id)
+               JOIN versions v ON v.workspace_id=r.workspace_id
+                 AND v.id=r.workflow_version_id
+               WHERE r.workspace_id=:space AND r.run_id=:id""",
+            id=run_id,
+        )

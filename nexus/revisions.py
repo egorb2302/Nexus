@@ -1,0 +1,110 @@
+import hashlib
+import json
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from fastapi.encoders import jsonable_encoder
+from pydantic import Field, FiniteFloat
+
+from .contracts import Contract, Graph, Identifier, Positive
+from .demo import WEEK_ID, RecordedModel, synthetic_day
+from .registry import Catalog
+from .validation import InvalidGraph, draft_types
+
+type Document = dict[str, Any]
+type Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,128}$")]
+
+
+class Position(Contract):
+    x: FiniteFloat
+    y: FiniteFloat
+
+
+class Command(Contract):
+    idempotency_key: Key
+
+
+class CreateWorkflow(Command):
+    name: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f]+$")
+    graph: Graph
+    layout: dict[Identifier, Position] = Field(default_factory=dict)
+
+
+class Publish(Command):
+    expected_revision: Positive
+
+
+class SaveDraft(Publish):
+    graph: Graph
+    layout: dict[Identifier, Position] | None = None
+
+
+class DemoRef(Contract):
+    dataset: Literal["synthetic-2026-W02-v1"]
+    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+class StartRun(Command):
+    mode: Literal["dry_run"]
+    input_refs: list[DemoRef] = Field(min_length=1, max_length=1)
+
+
+def digest(value: Document) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def draft_data(graph: Graph, layout: Document) -> Document:
+    nodes = draft_types(graph)
+    for node in layout:
+        if node not in nodes:
+            raise InvalidGraph("unknown_node", "Unknown node in layout", node)
+    return {"graph": graph.model_dump(by_alias=True, mode="json"), "layout": layout}
+
+
+def contracts_for(graph: Graph, catalog: Catalog) -> Document:
+    used = {(node.type, node.version) for node in graph.nodes}
+    nodes = [s for s in catalog.nodes if (s.type, s.version) in used]
+    payloads = {p.data_type for s in nodes for p in (*s.input_ports, *s.output_ports)}
+    return {
+        "nodes": {f"{s.type}@{s.version}": s.model_dump(mode="json") for s in nodes},
+        "data_types": {key: catalog.data_types[key] for key in payloads},
+        "model_revision": RecordedModel.revision,
+    }
+
+
+def execution_digest(graph: Document, contracts: Document) -> str:
+    canonical = {
+        "schemaVersion": graph["schemaVersion"],
+        "nodes": sorted(graph["nodes"], key=lambda n: n["id"]),
+        "edges": sorted(graph["edges"], key=lambda edge: (edge["from"], edge["to"])),
+        "contracts": contracts,
+    }
+    return digest(canonical)
+
+
+def capture(ref: DemoRef) -> Document:
+    try:
+        snapshot = synthetic_day(date.fromisoformat(ref.day))
+    except ValueError:
+        raise InvalidGraph("unavailable_input", "Day outside the demo week") from None
+    return {"dataset": WEEK_ID, "day": ref.day, **jsonable_encoder(snapshot)}
+
+
+def differences(left: Document, right: Document) -> Document:
+    before = {node["id"]: node for node in left["graph"]["nodes"]}
+    after = {node["id"]: node for node in right["graph"]["nodes"]}
+    old_edges = {(e["from"], e["to"]) for e in left["graph"]["edges"]}
+    new_edges = {(e["from"], e["to"]) for e in right["graph"]["edges"]}
+    return {
+        "from_version": left["id"],
+        "to_version": right["id"],
+        "execution_changed": left["digest"] != right["digest"],
+        "contracts_changed": left["contracts"] != right["contracts"],
+        "nodes_added": sorted(after.keys() - before.keys()),
+        "nodes_removed": sorted(before.keys() - after.keys()),
+        "nodes_changed": sorted(n for n in before.keys() & after.keys() if before[n] != after[n]),
+        "edges_added": sorted(new_edges - old_edges),
+        "edges_removed": sorted(old_edges - new_edges),
+        "layout_changed": left["layout"] != right["layout"],
+    }

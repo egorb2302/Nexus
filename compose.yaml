@@ -11,6 +11,14 @@ services:
       - no-new-privileges:true
   api:
     profiles: [api]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NEXUS_BIND: 0.0.0.0
+      NEXUS_DATABASE_URL: postgresql+psycopg://postgres@/nexus?host=/var/run/postgresql
+    volumes:
+      - socket:/var/run/postgresql:ro
     build:
       context: .
       target: api
@@ -25,3 +33,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+  db:
+    profiles: [api]
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses="]
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - data:/var/lib/postgresql
+      - socket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nexus"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+volumes:
+  data:
+  socket:

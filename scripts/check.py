@@ -18,9 +18,10 @@ def main() -> None:
     python = sys.executable
     run(python, "-m", "ruff", "format", "--check")
     run(python, "-m", "ruff", "check")
-    run(python, "-m", "mypy", "nexus", "tests", "scripts")
+    run(python, "-m", "mypy", "nexus", "tests", "scripts", "migrations", "integration")
     run(python, "-m", "pytest")
     if args.compose:
+        run(python, "-m", "pytest", "integration")
         run("docker", "compose", "--profile", "api", "config", "--quiet")
         run("docker", "compose", "build", "api")
         run("docker", "compose", "build", "demo")

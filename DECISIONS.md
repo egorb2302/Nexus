@@ -48,3 +48,13 @@ Code `8c68b60` · [review and evidence](learning/N02/review.md) · [learning han
 The v1 catalog covers ten types. Schedule configuration belongs to the future schedule resource. Only demo-notes and demo-calendar are accepted as source references. Scopes and retry estimates describe contracts only. An accepted graph has exactly one trigger and at most two mutually independent nodes at any point in its dependency order. A valid order does not authorize or perform any operation.
 
 After two modules the two synthetic checks establish local setup and validation speed only. They do not measure database recovery, visual editing, source permissions or the seven-slot pilot. Keep the original estimate provisional until a durable execution path is timed.
+
+## N03 · building · learning pending
+
+> Проектировать миграции, черновик, immutable publish, сравнение версий, снимки входов и отказ устаревшей правке.
+>
+> Редактирование v2 не меняет запущенную v1. Позиция карточки не меняет digest исполняемой части.
+
+1. Use PostgreSQL, Alembic and SQLAlchemy. Keep one local synthetic workspace selected by server configuration. No client-supplied workspace or real inputs. No database port on the host for the persistent installation.
+2. Save typed drafts with optimistic revision checks. Revalidate under a workflow row lock at publication. Freeze used contracts, graph and layout. Compare versions and exercise concurrent writers with independent connections.
+3. Persist dry-run requests and immutable demo inputs. Prove a queued run still reads v1 after v2. Execution belongs to N04, queue delivery to N05. Test upgrades and restarts, then request independent review.

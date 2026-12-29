@@ -1,6 +1,9 @@
 *
 !uv.lock
 !pyproject.toml
+!alembic.ini
+!migrations/
+migrations/**/__pycache__/
 !nexus/
 !nexus/*.py
 nexus/__pycache__/

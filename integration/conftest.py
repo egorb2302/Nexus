@@ -1,0 +1,82 @@
+import os
+import secrets
+import subprocess
+import time
+from collections.abc import Iterator
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
+
+from nexus.database import SCHEMA, database
+
+IMAGE = "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+
+
+def docker(*args: str, **kwargs: str) -> str:
+    return subprocess.check_output(
+        ["docker", *args], text=True, timeout=120, env={**os.environ, **kwargs}
+    ).strip()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_database() -> Iterator[None]:
+    password = secrets.token_hex(24)
+    container = docker(
+        "run",
+        "--rm",
+        "-d",
+        "-p",
+        "127.0.0.1::5432",
+        "-e",
+        "POSTGRES_PASSWORD",
+        "-e",
+        "POSTGRES_DB=nexus_test",
+        IMAGE,
+        POSTGRES_PASSWORD=password,
+    )
+    try:
+        port = docker("port", container, "5432/tcp").split(":")[-1]
+        url = f"postgresql+psycopg://postgres:{password}@127.0.0.1:{port}/nexus_test"
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("NEXUS_DATABASE_URL", url)
+            database.cache_clear()
+            engine = database()
+            try:
+                for _ in range(60):
+                    try:
+                        with engine.connect() as conn:
+                            assert conn.scalar(text("SELECT current_database()")) == "nexus_test"
+                        break
+                    except OperationalError:
+                        time.sleep(0.5)
+                else:
+                    pytest.fail("Test PostgreSQL did not become ready")
+                config = Config("alembic.ini")
+                command.upgrade(config, "head")
+                command.downgrade(config, "base")
+                command.upgrade(config, "0001")
+                marker = uuid4()
+                with engine.begin() as conn:
+                    conn.execute(
+                        text("""INSERT INTO workflows (workspace_id, id, name, graph, layout)
+                                VALUES (:space, :id, 'migration probe', '{}', '{}')"""),
+                        {"space": uuid4(), "id": marker},
+                    )
+                command.upgrade(config, "head")
+                command.upgrade(config, "head")
+                with engine.connect() as conn:
+                    assert conn.scalar(text("SELECT version_num FROM alembic_version")) == SCHEMA
+                    assert (
+                        conn.scalar(text("SELECT name FROM workflows WHERE id=:id"), {"id": marker})
+                        == "migration probe"
+                    )
+                yield
+            finally:
+                engine.dispose()
+                database.cache_clear()
+    finally:
+        docker("stop", "-t", "5", container)
