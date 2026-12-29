@@ -114,10 +114,18 @@ Only the Linux API reads the mounted directory. The worker shares its allowlist 
 
 Upgrade from N05 or start fresh. The unreleased intermediate N06 candidate used disposable databases only. Its earlier revoke receipts lack the current access timestamp and are not an upgrade source. No remote or deployment. N07 model profiles and budget controls are next.
 
-## N07 · Models and costs
+## N07 · verified · learning pending
+
+Code `b6885f2` · [review and evidence](learning/N07/review.md) · [learning handout](learning/N07/index.md). N07-F1 through N07-F5 independently confirmed fixed.
 
 > Реализация. Добавить LangChain, Pydantic, профили моделей, резерв бюджета, ограничения шагов, редактированные трассы и fallback.
 >
 > Приёмка. Невалидный ответ даёт контролируемый исход. Два параллельных шага не расходуют одну квоту дважды.
 
-Keep the recorded demo as default. Add an opt-in server-side local model profile. Use LangChain Core and strict Pydantic validation inside model steps. Keep task provenance and dates in the engine. Reserve capacity before each call, including repair. Check concurrency against PostgreSQL. Verify the failure paths without invoking a real model.
+Default to recorded responses. An opt-in local Ollama profile requires a background worker and operator-supplied weights. Freeze model identity, tariff, limits, prompt and output revisions per run. N06 snapshots continue without model calls. A mismatched contract returns explicit data with a warning. A downgrade that would discard N07 policies is refused.
+
+Use LangChain Core with strict Pydantic validation. The model selects source indices and suggests titles. The engine owns identity, status, timestamps and references. Pack whole notes into 3072 bytes of JSON, merge explicit data for skipped notes in source order and apply the requested task limit last. Prefer the left title when branches paraphrase the same revision. Keep narrative separate from the factual brief.
+
+Lock the run row in PostgreSQL for every reservation. A background reservation commits before contacting the provider. Unconfirmed calls still consume quota. Enforce run, node, elapsed time and optional fixed-price caps, including retries and a single repair. An unknown price prevents capped runs. Keep technical usage free of prompts and raw responses. Revocation hides usage and purges derived content. Timed retention is still pending.
+
+Local synthetic verification only. No real weights, paid usage, model tools, external delivery or deployment. N08 daily brief is next.
