@@ -201,18 +201,18 @@ class Planner:
             identity = check_version(self.store, updated["version_id"], active=updated["enabled"])
             if identity != (row["workflow_id"], row["trigger_id"]):
                 raise StorageError(409, "wrong_workflow", "Keep the workflow and trigger identity")
-        now = self.clock()
-        slot = next_slot(updated, now)
-        reason = "paused" if not row["enabled"] or not updated["enabled"] else "reconfigured"
-        self.process(row, now, reason)
+        if any(updated[k] != row[k] for k in changes if k != "catch_up"):
+            now = self.clock()
+            slot = next_slot(updated, now)
+            reason = "paused" if not row["enabled"] or not updated["enabled"] else "reconfigured"
+            self.process(row, now, reason)
+            updated.update(next_day=slot.day, next_at=slot.at)
         result = self.store.one(
             """UPDATE schedules SET revision=revision+1, version_id=:version_id,
                    enabled=:enabled, catch_up=:catch_up, timezone=:timezone, local_time=:local_time,
-                   weekdays=:weekdays, next_day=:day, next_at=:at
+                   weekdays=:weekdays, next_day=:next_day, next_at=:next_at
                WHERE workspace_id=:space AND id=:id RETURNING *""",
             **updated,
-            day=slot.day,
-            at=slot.at,
         )
         return visible(result)
 

@@ -21,9 +21,16 @@ def zone(name: str) -> ZoneInfo:
 
 def resolve(day: date, clock: str, tz: ZoneInfo) -> datetime:
     wall = datetime.combine(day, time.fromisoformat(clock))
-    for _ in range(1441):
+    for minutes in range(1441):
         instant = wall.replace(tzinfo=tz, fold=0).astimezone(UTC)
         if instant.astimezone(tz).replace(tzinfo=None) == wall:
+            if minutes:
+                for seconds in range(59, 0, -1):
+                    earlier = instant - timedelta(seconds=seconds)
+                    if earlier.astimezone(tz).replace(tzinfo=None) == wall - timedelta(
+                        seconds=seconds
+                    ):
+                        return earlier
             return instant
         wall += timedelta(minutes=1)
     raise StorageError(422, "invalid_time", "Cannot resolve the selected time")

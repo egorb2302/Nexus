@@ -126,7 +126,16 @@ def test_api_and_version_pin(clock: list[str], monkeypatch: pytest.MonkeyPatch) 
     clock[0] = "2026-01-06T09:00:02Z"
     assert tick()
     assert history(row)[0]["version_id"] == first["id"]
+    clock[0] = "2026-01-06T08:59:59Z"
     row = update(row, version_id=second["id"])
+    clock[0] = "2026-01-06T09:00:02Z"
+    assert tick() and not tick()
+    assert len(history(row)) == 1
+    with database().connect() as conn:
+        assert not conn.scalar(
+            text("SELECT count(*) FROM run_inputs WHERE workflow_version_id=:id"),
+            {"id": UUID(second["id"])},
+        )
     clock[0] = "2026-01-07T09:00:00Z"
     assert tick()
     assert [r["version_id"] for r in history(row)] == [second["id"], first["id"]]
@@ -164,6 +173,26 @@ def test_two_planners_and_rollback(clock: list[str]) -> None:
     assert len(saved["brief"]["tasks"]) == len(saved["brief"]["events"]) == 1
 
 
+def test_policy_patch_races_tick(clock: list[str]) -> None:
+    schedule = new()
+    clock[0] = "2026-01-06T09:00:02Z"
+    gate = Barrier(2, timeout=10)
+
+    def patch() -> None:
+        gate.wait()
+        assert not update(schedule, catch_up=False)["catch_up"]
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(patch)
+        gate.wait()
+        tick()
+        task.result()
+    tick()
+    assert not tick()
+    (event,) = history(schedule)
+    assert event["reason"] == "scheduled" and event["run_id"]
+
+
 @pytest.mark.parametrize(
     ("at", "catch_up", "why"),
     [
@@ -181,6 +210,28 @@ def test_sleep(clock: list[str], at: str, catch_up: bool, why: str) -> None:
     assert [r["reason"] for r in rows] == [why, "superseded", "superseded", "superseded"]
     assert sum(bool(r["run_id"]) for r in rows) == int(why in {"scheduled", "catch_up"})
     assert call(f"schedules/{row['id']}")["next_day"] == "2026-01-12"
+
+
+@pytest.mark.parametrize(
+    ("at", "enabled", "expected"),
+    [
+        ("09:00:02", False, "scheduled"),
+        ("10:30:00", False, "catch_up_disabled"),
+        ("10:30:00", True, "catch_up"),
+    ],
+)
+def test_policy_edit_keeps_pending_slot(
+    clock: list[str], at: str, enabled: bool, expected: str
+) -> None:
+    row = new(catch_up=not enabled)
+    clock[0] = f"2026-01-06T{at}Z"
+    changed = update(row, catch_up=enabled, local_time="09:00")
+    assert changed["next_at"] == row["next_at"]
+    assert not history(row)
+    assert tick() and not tick()
+    (event,) = history(row)
+    assert event["reason"] == expected
+    assert bool(event["run_id"]) == (expected != "catch_up_disabled")
 
 
 def test_resume_never_replays_paused_slots(clock: list[str]) -> None:
@@ -241,6 +292,41 @@ def test_manual_override_and_local_calendar(files: dict[str, str]) -> None:
     assert facts["as_of"] == "2026-01-06T09:00:00Z"
     assert [e["title"] for e in facts["events"]] == ["Early"]
     assert facts["tasks"][0]["due_state"] == "upcoming"
+
+
+@pytest.mark.parametrize(
+    ("day", "titles"),
+    [("2009-10-31", ["Repeated"]), ("2009-11-01", ["First", "Second"])],
+)
+def test_split_calendar_day(files: dict[str, str], day: str, titles: list[str]) -> None:
+    files["review.md"] = (
+        files["review.md"]
+        .replace("2026-01-04", "2009-10-25")
+        .replace("status:", "due_at: 2009-11-01T03:30:00Z\nstatus:")
+    )
+    files["team.json"] = json.dumps(
+        [
+            dict(id="a", title="First", starts_at="2009-11-01T03:00:00Z"),
+            dict(id="b", title="Repeated", starts_at="2009-11-01T03:30:00Z"),
+            dict(id="c", title="Second", starts_at="2009-11-01T04:30:00Z"),
+        ]
+    )
+    item = version((connect("notes", "note"), connect("calendar", "events")))
+    receipt = call(
+        f"versions/{item['id']}/runs",
+        "POST",
+        202,
+        mode="local",
+        input_refs=[dict(dataset="connected", day=day)],
+        idempotency_key="fold",
+        trigger=dict(timezone="America/Goose_Bay", local_time="09:00"),
+    )
+    run = receipt["run_id"]
+    assert command(f"runs/{run}", "execute") == "succeeded"
+    facts = call(f"inbox/{run}/save")["brief"]
+    assert [event["title"] for event in facts["events"]] == titles
+    expected = "today" if day == "2009-10-31" else "overdue"
+    assert facts["tasks"][0]["due_state"] == expected
 
 
 def test_denied_source_and_manual_graph(clock: list[str], files: dict[str, str]) -> None:

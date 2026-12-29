@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from .database import StorageError
 from .engine import Outcome, Work
-from .revisions import Document
+from .revisions import Document, digest
 from .sources import Sources, permitted
 from .storage import Store
 
@@ -45,9 +45,17 @@ def context(work: Work) -> Document:
                 else "empty",
             }
         )
+    today = {
+        key for pin in snapshot.get("sources", {}).values() for key in pin.get("due_today", [])
+    }
     return {
         "dataset": snapshot["dataset"],
         "trigger": snapshot.get("trigger"),
+        "due_today": [
+            digest(task["source_ref"]) in today for task in work.previous[parent].output["tasks"]
+        ]
+        if snapshot.get("trigger")
+        else None,
         "simulated": snapshot["model"]["simulated"],
         "narrative": work.previous[parent].narrative,
         "warnings": warnings,
@@ -81,12 +89,13 @@ def save(store: Store, work: Work, result: Outcome) -> None:
         )
 
 
-def timing(task: Document, now: datetime, end: datetime | None = None) -> Document:
+def timing(task: Document, now: datetime, today: bool | None = None) -> Document:
     waiting = task.get("waiting_since")
     due = datetime.fromisoformat(task["due_at"]) if task.get("due_at") else None
     state = None
     if due:
-        today = due < end if end else due.date() == now.date()
+        if today is None:
+            today = due.date() == now.date()
         state = "overdue" if due < now else "today" if today else "upcoming"
     return {
         "waiting_seconds": int((now - datetime.fromisoformat(waiting)).total_seconds())
@@ -130,13 +139,12 @@ def detail(store: Store, run: UUID, node: str) -> Document:
     )
     brief = row["brief"]
     now = datetime.fromisoformat(brief["as_of"])
-    trigger = row["context"].get("trigger")
-    end = datetime.fromisoformat(trigger["day_end"]) if trigger else None
+    today = row["context"].pop("due_today", None)
     for kind in ("tasks", "events"):
         for index, item in enumerate(brief[kind]):
             item["source_url"] = f"/api/v1/inbox/{run}/{node}/{kind}/{index}"
             if kind == "tasks":
-                item.update(timing(item, now, end))
+                item.update(timing(item, now, today[index] if today is not None else None))
     metadata = row.pop("context")
     return {**row, **metadata}
 

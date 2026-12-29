@@ -13,6 +13,7 @@ from nexus.wallclock import slot, upcoming, zone
         ("America/New_York", "2026-11-01", "01:30", "2026-11-01T05:30:00Z"),
         ("Australia/Lord_Howe", "2026-10-04", "02:15", "2026-10-03T15:30:00Z"),
         ("Pacific/Apia", "2011-12-30", "11:00", "2011-12-30T10:00:00Z"),
+        ("Africa/Monrovia", "1972-01-07", "00:00", "1972-01-07T00:44:30Z"),
         ("Asia/Kathmandu", "2026-01-06", "00:30", "2026-01-05T18:45:00Z"),
     ],
 )

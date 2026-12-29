@@ -1,6 +1,6 @@
 import os
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,7 +26,7 @@ from .revisions import (
     draft_data,
     execution_digest,
 )
-from .sources import Sources, in_day
+from .sources import Sources
 from .validation import InvalidGraph, validate_graph
 from .wallclock import resolve, zone
 
@@ -197,18 +197,15 @@ class Store:
                 raise StorageError(422, "invalid_date", "Invalid trigger date") from None
             tz = zone(trigger.timezone)
             at = resolve(day, trigger.local_time, tz)
-            snapshot = sources.snapshot(graph, body, trigger.timezone)
             effective = at.astimezone(tz).date()
+            snapshot = sources.snapshot(graph, body, effective)
             snapshot["trigger"] = {
                 **trigger.model_dump(),
                 "kind": "manual",
                 "occurred_at": at.isoformat(),
-                "day_start": resolve(effective, "00:00", tz).isoformat(),
-                "day_end": resolve(effective + timedelta(days=1), "00:00", tz).isoformat(),
+                "local_day": str(effective),
                 **(automatic or {}),
             }
-            if "meetings" in snapshot:
-                snapshot["meetings"] = [e for e in snapshot["meetings"] if in_day(e, snapshot)]
         else:
             if isinstance(ref, WeeklyRef):
                 raise StorageError(422, "missing_trigger", "Weekly demo needs a trigger time")

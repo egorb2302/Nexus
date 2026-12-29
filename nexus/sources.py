@@ -9,6 +9,7 @@ from .contracts import Graph
 from .database import StorageError
 from .local_files import SourceFault, collect, select
 from .revisions import ConnectSource, Document, StartRun, WeeklyRef, capture, digest, weekly
+from .wallclock import zone
 
 if TYPE_CHECKING:
     from .storage import Store
@@ -26,15 +27,11 @@ def unavailable() -> StorageError:
     return StorageError(403, "source_denied", "Source access is unavailable")
 
 
-def in_day(event: Document, snapshot: Document) -> bool:
-    if trigger := snapshot.get("trigger"):
-        instant = datetime.fromisoformat(event["starts_at"])
-        return (
-            datetime.fromisoformat(trigger["day_start"])
-            <= instant
-            < datetime.fromisoformat(trigger["day_end"])
-        )
-    return bool(event["starts_at"][:10] == snapshot["day"])
+def in_day(stamp: str, day: date, timezone: str) -> bool:
+    instant = datetime.fromisoformat(stamp)
+    if abs((instant.date() - day).days) > 1:
+        return False
+    return instant.astimezone(zone(timezone)).date() == day
 
 
 def permitted(row: Document) -> bool:
@@ -166,13 +163,20 @@ class Sources:
         for source, expected in sorted(set(connected(graph).values())):
             self.grant(source, expected)
 
-    def snapshot(self, graph: Graph, body: StartRun, timezone: str = "UTC") -> Document:
+    def snapshot(self, graph: Graph, body: StartRun, local_day: date | None = None) -> Document:
         refs = connected(graph)
         ref = body.input_refs[0]
+        timezone = body.trigger.timezone if body.trigger else "UTC"
         if ref.dataset != "connected" and not refs:
             if isinstance(ref, WeeklyRef):
-                return weekly(date.fromisoformat(ref.day), timezone)
-            return capture(ref)
+                data = weekly(local_day or date.fromisoformat(ref.day), timezone)
+            else:
+                data = capture(ref)
+            if local_day and "meetings" in data:
+                data["meetings"] = [
+                    e for e in data["meetings"] if in_day(e["starts_at"], local_day, timezone)
+                ]
+            return data
         if ref.dataset != "connected" or not refs:
             raise StorageError(422, "input_mismatch", "Match the dataset to the published readers")
         try:
@@ -181,8 +185,8 @@ class Sources:
             raise StorageError(422, "invalid_date", "Invalid input day") from None
         self.validate(graph)
         rows = {source: self.refresh(source) for source in sorted({s for s, _ in refs.values()})}
-        pins = {}
-        for node, (source, _) in refs.items():
+        pins: Document = {}
+        for node, (source, kind) in refs.items():
             row = rows[source]
             pins[node] = {
                 "source_id": str(source),
@@ -191,6 +195,20 @@ class Sources:
                 "checked_at": row["checked_at"].isoformat(),
                 "last_success_at": row["last_success_at"].isoformat(),
             }
+            if local_day and not row["error_code"]:
+                items = self.revision(source, row["revision"])
+                if kind == "calendar":
+                    pins[node]["indices"] = [
+                        i
+                        for i, item in enumerate(items)
+                        if in_day(item["starts_at"], local_day, timezone)
+                    ]
+                else:
+                    pins[node]["due_today"] = [
+                        digest(item["source_ref"])
+                        for item in items
+                        if item.get("due_at") and in_day(item["due_at"], local_day, timezone)
+                    ]
         return {"dataset": ref.dataset, "day": ref.day, "sources": pins}
 
     def link(self, run: UUID, snapshot: Document) -> None:
@@ -223,9 +241,13 @@ class Sources:
             return {**snapshot, "unavailable": kind}
         items = self.revision(UUID(pin["source_id"]), pin["revision"])
         if kind == "calendar":
+            if "indices" in pin:
+                return {**snapshot, "meetings": [items[i] for i in pin["indices"]]}
             return {
                 **snapshot,
-                "meetings": [event for event in items if in_day(event, snapshot)],
+                "meetings": [
+                    event for event in items if event["starts_at"][:10] == snapshot["day"]
+                ],
             }
         return {**snapshot, "notes": items}
 
