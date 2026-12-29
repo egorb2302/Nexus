@@ -4,7 +4,9 @@
 
 Egor activated the personal project. Empty directory, no previous checkout, remote or release. The original owner document and the vault copy match byte for byte. The baseline is SPEC.md at b26cf25. Its historical deferred status predates activation. Keep progress here and preserve the original.
 
-### N01 · building · learning pending
+### N01 · verified · learning pending
+
+Code `0f87913` · [review and evidence](learning/N01/review.md) · [learning handout](learning/N01/index.md). The initial CLI needed stricter timestamp validation and exact elapsed time. The independent recheck closed both findings. Next milestone is N02, node types and graph validation.
 
 > Создать Compose, независимый домен, тестовые часы, образцы недели, fake-модель и CLI тестового прогона.
 >
