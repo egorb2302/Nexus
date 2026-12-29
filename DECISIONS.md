@@ -82,10 +82,18 @@ The demo operator starts execution explicitly. Commands lock the scoped run and 
 
 The demo owner owns step_runs and run_events. Both are scoped to one workspace and retained with its disposable synthetic volume. Removing the volume removes both. The N04 downgrade is offline only. Stop all writers before the compatibility check. Adopt private-data retention, access and deletion rules before connecting real sources.
 
-## N05 · Background dry runs
+## N05 · verified · learning pending
+
+Code `ffe0f14` · [review and evidence](learning/N05/review.md) · [learning handout](learning/N05/index.md). The N01–N05 local engine prototype now has durable background delivery. N06 is next.
 
 > Реализация. Celery, Redis, lease, heartbeat, транзакционный outbox, сохранение результата шага и продолжение.
 >
 > Приёмка. Перезапуск между переходами не создаёт дубликат Inbox. Повторный запуск с тем же ключом возвращает прежний run.
 
 Keep manual mode as the default. Opt into background delivery per run. PostgreSQL owns progress, the outbox and the lease on each attempt. Redis delivers opaque IDs to Celery. Use a separate synthetic Inbox for the restart experiment. Exercise rollback, competing claims, expiration and restart, then compare the original command receipt.
+
+Enable the queue via compose.queue.yaml. Without that configuration, reject new background runs with 503 while serving saved receipts. One dispatcher fills an empty Redis queue and one Celery child processes a step at a time. This bounds queued copies when the worker is down. Parallel dispatchers would need coordinated capacity checks. Redis is ephemeral. A broker acknowledgement can be lost and delivery can repeat.
+
+The database clock governs four-second leases, extended each second up to the deadline. The worker also enforces a ten-second local or sixty-second model task limit. A missing worker can lose its claim even on a pure step. Reclaim unfinished work at most twice. For transient handler failures, use the published retry policy, zero for pure steps and two for other steps. Recorded source failures follow graph policy. Every model step uses local fixtures. There are zero billable requests.
+
+The synthetic owner retains outbox rows, attempts and demo_inbox in the same disposable PostgreSQL volume as the run. The Inbox row is unique per workspace, run and node. It commits with the step and event. This guarantee does not cover external effects. Stop all writers before a downgrade. Refuse removal of N05 once a background run exists. Only the N04 schema and clean databases are upgrade sources. The intermediate N05 candidate used disposable databases only.
