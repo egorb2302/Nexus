@@ -193,6 +193,17 @@ def test_lost_worker_keeps_charge() -> None:
     assert command(path, "cancel") == "cancelled"
 
 
+@pytest.mark.parametrize("revision", ["PROMPT_REVISION", "SCHEMA_REVISION"])
+def test_worker_honors_frozen_contract(monkeypatch: pytest.MonkeyPatch, revision: str) -> None:
+    path = create({}, background=True)
+    monkeypatch.setattr(models, revision, "different", raising=False)
+    for _ in range(9):
+        deliver(str(pending(path)))
+    assert request(path).json()["status"] == "partial"
+    assert request(path).json()["warnings"][0] == "extract:model_revision_unavailable"
+    assert not request(f"{path}/usage").json()["calls"]
+
+
 def test_live_gates_and_price(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not request("model-profiles").json()["profiles"]["live"]["enabled"]
     assert create({"profile": "live"}, background=True, status=409) == "model_disabled"

@@ -46,9 +46,13 @@ def connect(kind: str, alias: str) -> str:
     return str(row["id"])
 
 
-def publish(notes: str, calendar: str, *, partial: bool = False, status: int = 201) -> str:
+def publish(
+    notes: str, calendar: str, *, partial: bool = False, status: int = 201, max_items: int = 20
+) -> str:
     graph = json.loads(Path("examples/morning.json").read_text())
     for node in graph["nodes"]:
+        if node["type"] == "extract_tasks":
+            node["config"]["maxItems"] = max_items
         if node["type"] in {"read_notes", "read_calendar"}:
             ref = notes if node["type"] == "read_notes" else calendar
             node.update(version=2, config={"sourceRef": ref})
@@ -92,6 +96,21 @@ def test_selection_and_grants(files: dict[str, str]) -> None:
         with pytest.raises(StorageError) as error:
             Sources(Store(conn, uuid4())).items(UUID(notes))
         assert error.value.status == 404
+
+
+@pytest.mark.parametrize("max_items", [1, 2])
+def test_context_keeps_complete_notes(files: dict[str, str], max_items: int) -> None:
+    files["review.md"] += "a" * 1600
+    files["missing.md"] = files["review.md"].replace("Check the prototype", "First")
+    notes = request(
+        "sources", dict(idempotency_key=uuid4().hex, kind="notes", files=["note", "absent"]), 201
+    ).json()["id"]
+    path = start(publish(notes, connect("calendar", "events"), max_items=max_items))
+    assert command(path, "execute") == "partial"
+    step = request(f"{path}/steps").json()[3]
+    assert step["usage"]["model_calls"] == 1
+    assert step["warnings"] == ["extract:model_context_limit"]
+    assert [t["source_ref"]["item_id"] for t in step["output"]] == ["absent", "note"][:max_items]
 
 
 def test_revisions_and_provenance(files: dict[str, str]) -> None:

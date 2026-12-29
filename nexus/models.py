@@ -14,7 +14,7 @@ from langsmith import tracing_context
 from pydantic import Field, ValidationError
 from sqlalchemy import Connection
 
-from .budget import Limit, profiles, reserve_call, settle
+from .budget import PROMPT_REVISION, SCHEMA_REVISION, Limit, profiles, reserve_call, settle
 from .contracts import Contract, Node
 from .database import database
 from .engine import Outcome, unique
@@ -124,6 +124,21 @@ def request_data(kind: str, inputs: Document, base: Outcome) -> tuple[str, Docum
     )
 
 
+def pack_notes(data: Document, base: Outcome) -> tuple[Outcome, set[int]]:
+    texts: list[str] = []
+    candidates = []
+    omitted = set()
+    for i, value in enumerate(data["text"]):
+        trial = json.dumps({"text": [*texts, value]}, ensure_ascii=False)
+        if len(trial.encode("utf-8")) > MAX_CONTEXT:
+            omitted.add(i)
+            continue
+        texts.append(value)
+        candidates.append(base.output[i])
+    data["text"] = texts
+    return replace(base, output=candidates), omitted
+
+
 def recording(kind: str, base: Outcome, scenario: str, number: int) -> Reply:
     if scenario == "unavailable":
         raise Unavailable
@@ -183,7 +198,18 @@ class ModelRunner:
             return replace(base, status="partial", warnings=(f"{node.id}:{reason}",))
 
         settings = self.settings
+        if (
+            settings["prompt_revision"] != PROMPT_REVISION
+            or settings["schema_revision"] != SCHEMA_REVISION
+        ):
+            return fallback("model_revision_unavailable")
         task, data, schema = request_data(node.type, inputs, base)
+        candidates = base
+        omitted: set[int] = set()
+        if node.type == "extract_tasks":
+            candidates, omitted = pack_notes(data, base)
+            if omitted and not candidates.output:
+                return fallback("model_context_limit")
         payload = json.dumps(data, ensure_ascii=False)
         if len(payload.encode("utf-8")) > MAX_CONTEXT:
             return fallback("model_context_limit")
@@ -227,7 +253,7 @@ class ModelRunner:
                     if timeout <= 0:
                         raise TimeoutError
                     if settings["simulated"]:
-                        return recording(node.type, base, settings["scenario"], number)
+                        return recording(node.type, candidates, settings["scenario"], number)
                     return generate(settings["model_id"], prompt.to_string(), schema, timeout)
 
                 with tracing_context(enabled=False):
@@ -242,7 +268,7 @@ class ModelRunner:
                         },
                         config={"callbacks": []},
                     )
-                result = validated(node.type, reply.raw, base)
+                result = validated(node.type, reply.raw, candidates)
                 outcome = "ok"
             except ValueError, ValidationError, RecursionError:
                 outcome = "invalid_response"
@@ -267,6 +293,18 @@ class ModelRunner:
                     reply.output_tokens if reply else None,
                 )
             if result is not None:
+                if omitted:
+                    accepted = []
+                    for i, original in enumerate(base.output):
+                        if i in omitted:
+                            accepted.append(original)
+                        else:
+                            accepted.extend(
+                                item
+                                for item in result.output
+                                if item["source_ref"] == original["source_ref"]
+                            )
+                    return replace(fallback("model_context_limit"), output=accepted)
                 return result
             if outcome == "invalid_response" and purpose != "repair":
                 purpose = "repair"

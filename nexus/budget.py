@@ -8,6 +8,9 @@ from sqlalchemy import Connection, text
 from .database import StorageError
 from .revisions import Document, ModelOptions, StartRun
 
+PROMPT_REVISION = "nexus-prompt-2"
+SCHEMA_REVISION = "nexus-output-2"
+
 
 class Limit(Exception):
     pass
@@ -55,8 +58,8 @@ def policy(body: StartRun) -> Document:
     return {
         **options.model_dump(),
         **profile,
-        "prompt_revision": "nexus-prompt-1",
-        "schema_revision": "nexus-output-1",
+        "prompt_revision": PROMPT_REVISION,
+        "schema_revision": SCHEMA_REVISION,
         "max_tool_calls": 10,
         "timeout_seconds": 60,
         "cost_upper_bound_micros": None
