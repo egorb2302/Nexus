@@ -147,3 +147,21 @@ Add an explicit local run mode for the single local workspace. Save the brief, n
 Filter grants before paginating. Resolve only listed items against pinned revisions after checking access. Owner deletion removes the entry and its Inbox links. Step history remains. Source revocation also purges affected local entries. Keep summaries until owner deletion, revocation or disposal of the demo volume. Stop writers before schema rollback. Local runs, N08 graph contracts or stored due dates block the downgrade.
 
 No automatic schedule, user-selectable zone, visual editor, real provider measurements, private data, production retention or external delivery. N09 scheduling and triggers are next.
+
+## N09 · verified · learning pending
+
+Code `7b7d88c` · [review and evidence](learning/N09/review.md) · [learning handout](learning/N09/index.md).
+
+> Реализация. Добавить ручной запуск, расписание, зоны, догоняющий запуск и журнал пропусков.
+>
+> Приёмка. Проверить повторный и пропущенный час, сон ноутбука, совпадение двух планировщиков и паузу.
+
+One schedule per workspace, workflow and schedule root ID. Create disabled by default. Default to Monday through Friday and catch-up enabled. Keep the published version pinned until explicitly changed. PATCH checks the revision. Replaying a command returns the original receipt. GET reads the current state. A manual trigger on a published graph supplies local time and zone without claiming an automatic occurrence. Prior requests without overrides keep 09:00 UTC.
+
+The queue-enabled API owns the scheduler because it has the selected read-only mount. It uses the database clock and waits two seconds between idle scans. Claim a due row with FOR UPDATE SKIP LOCKED. The occurrence key includes intended local date, time, zone and transition policy, independent of version. Resolve folds to the first instant and gaps to the next valid instant. Freeze the event time, effective local day, selected calendar indices and matching deadline references during source capture. Store source data under the existing revision and revocation rules.
+
+Save history, run, outbox and cursor in a single transaction. Record denied sources without creating a run. Within the first minute dispatch normally. After that, process only the latest missed slot up to and including two hours late if catch-up is enabled. Record earlier, expired and disabled misses. A policy-only change preserves the due slot. Pause prevents new automatic starts. On resume journal the paused dates without launching them. Changing the recurrence or version journals pending old slots as reconfigured. Already queued work keeps its snapshot.
+
+Automatic runs use recorded model responses. Graphs with Inbox use explicit local delivery. Other graphs use dry_run. The weekly synthetic template maps fixture weekdays and wall times to the selected week. Connected files are read when a run is created. A catch-up does not reconstruct historical host files. Workspace-owned schedules and occurrence metadata persist for the lifetime of the local test database. Source revocation prevents future starts against that grant and removes linked content. No production retention, private pilot, external delivery or real model automation. Stop writers before rollback. Schedules or trigger snapshots block downgrade.
+
+N10 visual editor is next. No frontend or live release is part of N09.
