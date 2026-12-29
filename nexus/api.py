@@ -1,11 +1,13 @@
 import re
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import TypeAdapter
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
@@ -494,3 +496,7 @@ def remove_brief(run_id: UUID, node_id: Identifier, store: Storage) -> None:
 
 
 app.include_router(router)
+
+editor = Path(__file__).resolve().parents[1] / "web" / "dist"
+if (editor / "index.html").is_file():
+    app.mount("/editor", StaticFiles(directory=editor, html=True), name="editor")

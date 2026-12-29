@@ -1,0 +1,9 @@
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ./web/dist
+        target: /app/web/dist
+        read_only: true
+        bind:
+          create_host_path: false
