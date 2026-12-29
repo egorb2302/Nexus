@@ -16,7 +16,7 @@ Independent confirmation at `8c68b60` closed F1. The fresh reviewer confirmed bo
 |---|---|
 | `uv run --locked python scripts/check.py --compose` | Exit 0. Ruff, strict mypy and 45 tests passed. API and demo images built. N01 demo JSON matched Windows for Tuesday and Sunday. |
 | `uv sync --locked --offline --no-build` then `uv run --locked --offline --no-build python scripts/check.py` | Exit 0 in a clean local clone using cached wheels, 45 passed. |
-| [Windows and Compose HTTP checks](../../README.md#n02--проверка-графа) | Windows Uvicorn and Docker loopback port 3730. Both health checks and discovery succeeded. Ten node contracts. OpenAPI contains 200, 400, 422 and 500. Both servers stopped after verification. |
+| [Windows and Compose HTTP checks](../../README.ru.md#n02--проверка-графа) | Windows Uvicorn and Docker loopback port 3730. Both health checks and discovery succeeded. Ten node contracts. OpenAPI contains 200, 400, 422 and 500. Both servers stopped after verification. |
 | [Control](../../examples/brief.json) | HTTP 200, start → extract → brief → save. The test reads the original JSON from SPEC.md and checks fixture equality. |
 | [Two sources](../../examples/morning.json) | HTTP 200, both calendar and waiting precede join. |
 | Change first destination to `extract.bad` or `brief.tasks`, or add a second trigger | HTTP 422, respectively `unknown_port`, `incompatible_type` and `multiple_triggers`, on both servers. |

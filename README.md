@@ -1,509 +1,88 @@
 # Nexus
 
-Личный проект для автоматизации повседневных задач. [Демо N09](#n09--расписание-и-триггеры) запускает граф по часам. [Демо N08](#n08--ежедневная-сводка) собирает задачи и встречи в локальном Inbox. [Демо N07](#n07--модели-и-затраты) показывает исправление ответа модели и остановку по лимиту. [Демо N06](#n06--источники-и-доступ) собирает сводку из выбранных файлов. [Демо N05](#n05--очередь-и-восстановление) показывает, как движок продолжает работу после сбоя воркера. Ручной режим доступен в [N04](#n04--исполнение-графа). Для короткого примера без базы есть команда N01 ниже. Собственные заметки, календарь и API-ключи не нужны.
+Nexus is a local-first workflow editor and automation engine for personal routines. Its first workflow turns notes and calendar events into a morning briefing with overdue follow-ups and the day’s meetings.
 
-## Запуск в Windows
+Build a graph in the browser, validate its connections, and publish an immutable version. The engine can run that version on a schedule and save the result to a local inbox.
 
-В PowerShell из папки проекта с Python 3.14 выполни одну команду. Установка пакетов для самого демо не требуется.
+[Подробная инструкция на русском](README.ru.md) · [Example workflow](examples/daily.json) · [Design decisions](DECISIONS.md)
 
-```powershell
+## Try a briefing in one command
+
+With Python 3.14 installed, run this from the repository root.
+
+```sh
 python -m nexus
 ```
 
-По умолчанию сейчас вторник, 6 января 2026 года, 09:00 UTC. Увидишь задачу A с ожиданием 49 часов и встречу Design review в 11:00. Ссылка `notes/A@1` означает заметку A первой ревизии. Заголовки задач подставляет имитатор модели из заранее записанных ответов. Демо ничего не отправляет и не записывает в Inbox.
+The demo uses a fixed clock, synthetic notes and calendar entries, and recorded model responses. It runs without a database, third-party packages, or API keys. At 09:00 UTC on January 6, 2026, you should see task A waiting for 49 hours and a design review at 11:00. The demo prints the briefing without writing to the inbox.
 
-Можно менять время в пределах 5–11 января по UTC. После даты поставь T, затем часы и минуты, при желании добавь секунды. В конце укажи Z или смещение вида +04:00. Для сравнения результатов используй JSON.
+To inspect the same fixture at a different time, request JSON.
 
-```powershell
-python -m nexus --at 2026-01-06T10:00:00Z
+```sh
 python -m nexus --at 2026-01-06T10:01:00Z --json
-python -m nexus --at 2026-01-11T09:00:00Z
 ```
 
-В 10:00 задача B ждёт ровно 48 часов, в 10:01 её уже видно. В воскресенье обе подборки пусты. Вне демо-недели команда завершится с кодом 2.
+## How the daily workflow works
 
-## Docker Compose
+The [daily graph](examples/daily.json) reads two sources in parallel branches. The 48-hour filter applies only to tasks. If the calendar is unavailable, the graph can still produce a partial briefing with a warning.
 
-Нужны Docker с Linux-контейнерами и Compose. Первая сборка может потребовать доступа к Docker Hub за базовым образом. Повтори сборку после изменения кода.
-
-```powershell
-docker compose build demo
-docker compose run --rm demo
-docker compose run --rm demo --at 2026-01-06T10:01:00Z --json
+```mermaid
+flowchart LR
+    S[Schedule] --> N[Read notes] --> T[Extract tasks] --> W[Filter waiting]
+    S --> C[Read calendar]
+    W --> M[Merge]
+    C --> M
+    M --> D[Deduplicate] --> B[Compose brief] --> I[Inbox]
 ```
 
-Контейнер запускается без сети и доступа к папкам хоста, печатает сводку и завершается. Сервера и открытых портов нет.
+## Open the visual editor
 
-## N02 · Проверка графа
+Use Node.js 24, npm, and Docker Compose with Linux containers. Run these commands from the repository root.
 
-Маршрут проверки графа возвращает возможный порядок узлов. Сама проверка ничего не сохраняет, не запускает расписание и не обращается к модели. Есть два примера — [граф из ТЗ](examples/brief.json) и [сводка с двумя источниками](examples/morning.json).
-
-В PowerShell из папки проекта запусти сервер одним из двух способов. Для Windows с Python 3.14 и uv используй команду ниже. При первом запуске uv загрузит зависимости.
-
-```powershell
-uv run --locked uvicorn nexus.api:app --host 127.0.0.1 --port 3730 --no-access-log
-```
-
-Для Docker Compose запусти сервис `api`. Вместе с ним поднимется PostgreSQL для N03. При первой сборке нужен доступ к образам Python, PostgreSQL, uv и пакетам PyPI.
-
-```powershell
-docker compose up --build --wait api
-```
-
-Во втором окне PowerShell из той же папки проверь оба графа.
-
-```powershell
-$api = 'http://127.0.0.1:3730/api/v1'
-(Invoke-RestMethod "$api/node-types").nodes.type
-Invoke-RestMethod "$api/workflows/validate" -Method Post -ContentType 'application/json' -InFile examples/brief.json | ConvertTo-Json
-Invoke-RestMethod "$api/workflows/validate" -Method Post -ContentType 'application/json' -InFile examples/morning.json | ConvertTo-Json
-```
-
-В первом ответе ожидай `valid: true` и порядок `start → extract → brief → save`. Во втором узел `join` должен идти после `calendar` и `waiting`. Координаты карточек в этот JSON не входят.
-
-Если сервер не может декодировать тело запроса, он возвращает HTTP 400. При ошибке в синтаксисе JSON или структуре графа получишь HTTP 422. В ответе есть код причины, пояснение, признак возможности повтора и идентификатор запроса. Для ошибки в связи `edge_index` указывает позицию в массиве `edges`, начиная с нуля. Для ошибки узла ищи `node_id` или путь к полю в `path`. [Схема OpenAPI](http://127.0.0.1:3730/api/v1/openapi.json) доступна при работающем сервере.
-
-Остановить локальный процесс можно через Ctrl+C. Для Compose выполни `docker compose --profile api down`.
-
-## N03 · Черновики и версии
-
-Для проверки сохранения из PowerShell нужны Docker Desktop с Linux-контейнерами и uv. Останови отдельный сервер N02, если он занимает порт 3730. Запусти из корня проекта.
-
-```powershell
-docker compose up --build --wait api
-uv run --locked python scripts/demo_versions.py
-```
-
-Скрипт создаёт сценарий, публикует v1 с лимитом в пять задач и ставит в очередь пробный запуск на синтетических данных за вторник. Затем он меняет лимит на два и публикует v2. Ожидай `v1 limit in snapshot: 5`, `v2 limit: 2` и `Changed nodes: ['brief']`. Повтор скрипта использует прежние ключи команд и возвращает тот же запуск. Статус `queued` означает, что запрос и входы сохранены. Выполнить этот запуск можно через API N04.
-
-Доступен один локальный деморежим без входа по паролю. Используй только искусственные данные. Порт API привязан к 127.0.0.1. PostgreSQL принимает соединения через сокет внутри Compose. API применяет миграции при старте. Обычная остановка сохраняет том базы. Запуск Uvicorn из раздела N02 без настройки подключения поддерживает проверку графа, а маршруты хранения возвращают 503.
-
-```powershell
-$api = 'http://127.0.0.1:3730/api/v1'
-$flow = (Invoke-RestMethod "$api/workflows") | Where-Object name -eq 'N03 demo' | Select-Object -First 1
-Invoke-RestMethod "$api/workflows/$($flow.id)/versions" | Format-Table number, draft_revision, digest
-docker compose --profile api down
-```
-
-### Контракт хранения
-
-Все пути начинаются с `/api/v1`. При записи передавай `idempotency_key` в JSON. Новая команда получает новый ключ. Повтор с изменённым содержимым вернёт 409 `key_conflict`. Публикация означает сохранение версии в локальной базе.
-
-| Запрос | Результат |
-|---|---|
-| `POST /workflows` | Сценарий из `name`, `graph` и необязательного `layout`. Первая ревизия равна 1 |
-| `GET /workflows` и `GET /workflows/{id}/draft` | Список сценариев с последними публикациями и текущий черновик |
-| `PUT /workflows/{id}/draft` | Сохраняет `graph` при совпадении `expected_revision`. Пропущенный `layout` сохраняет позиции оставшихся узлов, пустой объект их очищает |
-| `POST /workflows/{id}/validate` | Проверяет сохранённый граф без записи |
-| `POST /workflows/{id}/publish` | Проверяет `expected_revision` и граф в транзакции, возвращает номер и digest новой версии |
-| `GET /workflows/{id}/versions` и `GET /versions/{id}` | История и снимок версии с контрактами |
-| `GET /versions/{id}/compare/{other_id}` | Изменения узлов, связей, контрактов и расположения карточек |
-| `POST /versions/{id}/runs` | Принимает `mode=dry_run` для проверки или `mode=local` для записи в Inbox и одну ссылку в `input_refs` на день набора данных. Возвращает 202 |
-| `GET /runs/{id}` | Читает закреплённый граф и сохранённые входы |
-
-После 409 `stale_revision` перечитай черновик и сравни правки. Автоматический повтор с новым номером ревизии может затереть изменения из другой вкладки.
-
-## N04 · Исполнение графа
-
-В PowerShell из корня проекта запусти Docker Compose и демо. Нужны Docker Desktop с Linux-контейнерами и uv.
-
-```powershell
-docker compose up --build --wait api
-uv run --locked python scripts/demo_execution.py
-```
-
-Скрипт создаёт пять **новых** пробных запусков при каждом вызове. Графы и версии переиспользуются. Время в демо зафиксировано на 09:00 UTC выбранного дня. Узел `schedule` получает тестовое событие. Узел `inbox` возвращает ссылку с префиксом `dry-run/`. Отправки и записи в личный Inbox нет.
-
-| Сценарий | Что проверить |
-|---|---|
-| [Утро](examples/morning.json) | `succeeded`, одна задача A и встреча Design review |
-| [Выбор ветки](examples/branch.json) | `choose` выбирает `yes`, ветка `few` получает `skipped`, узел `combine` берёт результат `many` |
-| Календарь недоступен | У `merge` версии 1 обязательны обе ветки. Зависимые шаги получают `blocked`, запуск завершается с `failed` |
-| Разрешена неполная сводка | У `merge` версии 2 настройка `onCalendarError` равна `partial`. В результате есть задача A и предупреждение о календаре |
-| Отмена после первого шага | `cancelled`, в журнале шагов только `start` |
-
-### Управление запуском
-
-Базовый путь — `/api/v1/runs/{id}`. ID выводится в заголовке каждого прогона. Для POST передай JSON с полем `idempotency_key`. Для новой команды выбери новый ключ.
-
-| Запрос | Что происходит |
-|---|---|
-| `POST /step` | Завершает следующий шаг. Повтор с тем же ключом возвращает исходный ответ |
-| `POST /execute` | Исполняет оставшиеся шаги последовательно и возвращает итоговый статус |
-| `POST /cancel` | Останавливает планирование между шагами. Завершённые шаги остаются в базе |
-| `GET /steps` | Возвращает статусы и выходы шагов в порядке исполнения |
-| `GET /events?after=3` | Возвращает JSON событий с номерами больше 3. Для полного журнала опусти параметр |
-
-Вызови команды ниже, подставив ID из строки `runs/…` без самого префикса.
-
-```powershell
-$id = Read-Host 'ID запуска'
-$url = "http://127.0.0.1:3730/api/v1/runs/$id"
-(Invoke-RestMethod "$url/events") | Format-Table sequence, kind, node_id, status, error_code
-(Invoke-RestMethod "$url/steps") | Where-Object node_id -eq 'brief' | ConvertTo-Json -Depth 12
-docker compose --profile api down
-```
-
-Если остановить сервер между шагами, после запуска повтори `POST /execute` для того же ID. Исполнитель прочитает сохранённые результаты. Фоновая доставка и автоматические повторы относятся к N05.
-
-**Откат схемы к N03 поддерживается только при остановленном API и отсутствии других записывающих процессов.** Перед откатом останови весь стек соответствующей командой `down` без флага удаления томов. Для работы со схемой оставь запущенной только базу. Иначе в базу может попасть новая запись между проверкой совместимости и изменением схемы. Если уже есть история исполнения, графы с новыми узлами или снимки с искусственным сбоем источника, миграция откажется от отката.
-
-## N05 · Очередь и восстановление
-
-Для проверки сбоя из PowerShell нужны uv и Docker Desktop с Linux-контейнерами и Compose с поддержкой `!override`. Скрипт создаёт временный проект со своей базой, Redis и случайным портом на 127.0.0.1. При выходе удаляет контейнеры и тома этого проекта. Первой сборке нужен доступ к образам и PyPI.
-
-```powershell
-uv run --locked python scripts/restart.py
-```
-
-Ожидай 9 сохранённых шагов, 10 попыток и одну тестовую сводку. Воркер аварийно завершается перед сохранением. Скрипт перезапускает Redis, поднимает обычный воркер и сравнивает восемь ранее записанных шагов. В конце он проверяет, как быстро освобождается воркер при зависании локального шага.
-
-### Свой запуск
-
-Подними очередь из корня проекта. Если уже запущен API из предыдущих разделов, сначала выполни `docker compose --profile api down`. Сохранённые ручные запуски останутся ручными. Redis доступен только внутри сети очереди.
-
-```powershell
-docker compose -f compose.yaml -f compose.queue.yaml --profile queue up --build --wait worker dispatcher
-$api = 'http://127.0.0.1:3730/api/v1'
-function Send-NexusCommand($path, $body) {
-    Invoke-RestMethod "$api/$path" -Method Post -ContentType application/json `
-        -Body ($body | ConvertTo-Json -Depth 20)
-}
-$graph = Get-Content examples/morning.json -Raw | ConvertFrom-Json
-$draft = Send-NexusCommand 'workflows' @{
-    name = 'Morning'
-    graph = $graph
-    idempotency_key = 'n05.morning'
-}
-$version = Send-NexusCommand "workflows/$($draft.id)/publish" @{
-    expected_revision = 1
-    idempotency_key = 'v1'
-}
-$receipt = Send-NexusCommand "versions/$($version.id)/runs" @{
-    idempotency_key = 'tuesday'
-    dispatch = 'background'
-    mode = 'dry_run'
-    input_refs = @(@{ dataset = 'synthetic-2026-W02-v1'; day = '2026-01-06' })
-}
-$url = "$api/runs/$($receipt.run_id)"
-$receipt
-```
-
-Повтори блок чтения через несколько секунд. В ответе на создание останется исходное состояние `queued`. Текущий статус хранится по адресу `$url`. В обычном прогоне ожидай `succeeded`, девять попыток и одну сводку. Повтор с тем же ключом и тем же телом возвращает исходный ответ. Чтобы создать другой запуск, измени ключ `tuesday`.
-
-```powershell
-(Invoke-RestMethod $url) | Select-Object run_id, dispatch, status
-(Invoke-RestMethod "$url/attempts") | Format-Table ordinal, node_id, number, status
-(Invoke-RestMethod "$url/inbox") | ConvertTo-Json -Depth 12
-```
-
-Остановка с сохранением данных PostgreSQL
-
-```powershell
-docker compose -f compose.yaml -f compose.queue.yaml --profile queue down
-```
-
-Без `dispatch` применяется ручной режим. При старте только API новый запрос с `dispatch = 'background'` вернёт 503 и код `queue_disabled`. Если очередь включена, а сервис временно остановлен, работа ждёт восстановления. Для такого запуска доступны `POST /cancel`, `GET /steps`, `GET /events`, `GET /attempts` и `GET /inbox` относительно `$url`. Ручное продвижение активного фонового запуска вернёт 409.
-
-Тестовый Inbox хранит синтетические сводки в локальной базе. Личные источники и доставка наружу отключены. После первого фонового запуска откат к схеме N04 заблокирован для сохранения истории. Перед любым откатом останови все процессы записи, включая диспетчер и воркер.
-
-## N06 · Источники и доступ
-
-### Демо на тестовых файлах Nexus
-
-Из PowerShell в корне проекта выполни
-
-```powershell
-uv run --locked python scripts/demo_sources.py
-```
-
-Нужны uv и Docker Desktop с Linux-контейнерами и Compose с поддержкой `!override`. Демо поднимает отдельный проект на случайном локальном порту. Сначала оно проверяет ограничения на чтение файлов, затем выполняет девять шагов утреннего графа. В локальном Inbox временной базы должна появиться одна просроченная задача и встреча в 11:00 UTC. В конце скрипт отзывает доступ, проверяет отказ с кодом 403 и удаляет временные контейнеры и тома.
-
-### Запуск с сохранением данных
-
-Подходит для синтетических примеров. Если предыдущая версия API ещё занимает порт 3730, сначала останови её командой `down` из соответствующего раздела.
-
-```powershell
-docker compose -f compose.yaml -f compose.queue.yaml -f compose.sources.yaml --profile queue up --build --wait worker dispatcher
-$api = 'http://127.0.0.1:3730/api/v1'
-Invoke-RestMethod "$api/source-options"
-function Add-NexusSource($kind, $alias) {
-    $request = @{
-        kind = $kind
-        files = @($alias)
-        idempotency_key = [guid]::NewGuid().ToString()
-    }
-    Invoke-RestMethod "$api/sources" -Method Post -ContentType application/json `
-        -Body ($request | ConvertTo-Json)
-}
-$notes = Add-NexusSource 'notes' 'review'
-$calendar = Add-NexusSource 'calendar' 'team'
-Invoke-RestMethod "$api/sources/$($notes.id)/items"
-Invoke-RestMethod "$api/sources/$($calendar.id)/items"
-```
-
-Каждый вызов `Add-NexusSource` выдаёт отдельное подключение. Для привязки к графу укажи `version = 2` в узлах `read_notes` и `read_calendar`, запиши в `config.sourceRef` соответствующий `$notes.id` или `$calendar.id`. При создании запуска укажи `input_refs = @(@{ dataset = 'connected'; day = '2026-01-06' })`. [Пример с датой исполнения](scripts/demo_sources.py) использует новые версии узлов N08 для чтения заметок и извлечения задач. Он создаёт черновик, публикует его и проверяет результат через API. Версия 1 читает прежний демонабор. Смешивать два поколения источников в одном графе нельзя.
-
-Остановить стек с сохранением тома базы
-
-```powershell
-docker compose -f compose.yaml -f compose.queue.yaml -f compose.sources.yaml --profile queue down
-```
-
-### Какие файлы доступны
-
-В [compose.sources.yaml](compose.sources.yaml) каталог [examples/sources](examples/sources) смонтирован в `/sources` только для чтения. Доступ к нему есть у API. Переменная `NEXUS_SOURCE_FILES` задаёт соответствие разрешённых идентификаторов относительным путям. Выбор из API принимает только эти идентификаторы. Сканирования каталогов нет. Для других тестовых файлов используй отдельный каталог с подготовленной выборкой. Не подключай весь диск, домашнюю папку или хранилище заметок. Перед сменой каталога отзови старые подключения. Прямой запуск API в Windows без Linux-контейнера не поддерживает чтение файлов.
-
-| Формат | Правило |
-|---|---|
-| [Markdown](examples/sources/notes/review.md) | От 1 до 16 выбранных файлов. Между строками `---` укажи два обязательных поля, `status` со значением `waiting` или `done` и `waiting_since` с датой, временем и смещением. До подключения модели заголовок задачи берётся из первой строки текста. |
-| [JSON](examples/sources/calendar.json) | Один массив до 1000 событий с уникальными `id`, заголовком `title` и `starts_at` с секундами и явным смещением либо `Z`. Пустой массив допустим. |
-| [ICS](examples/sources/meeting.ics) | Строгое подмножество VCALENDAR 2.0. Отдельные VEVENT с UID, SUMMARY и DTSTART в UTC с суффиксом Z. Повторы и исключения дают `unsupported_recurrence`. Дополнительные поля, локальные зоны, переносы строк и события на целый день не поддерживаются. |
-
-Все файлы в UTF-8, до 256 КиБ каждый. Сводка выбирает события по дню UTC. Каждый элемент содержит `source_ref` с ID подключения, ID элемента и номером ревизии подборки.
-
-### Свежесть и отзыв
-
-`GET /api/v1/sources` показывает состояние подключений. При создании запуска и по `POST /sources/{id}/refresh` с новым `idempotency_key` API повторяет чтение. Ревизия растёт только при изменении нормализованных данных. Уже запущенный граф остаётся на своей ревизии. После 24 часов без успешного чтения состояние меняется с `fresh` на `stale`. При сбое видны `error_code` и время последнего успешного чтения. Старые события в новый запуск не подставляются.
-
-При удалении идентификатора из списка разрешений или его привязке к другому пути источник получает `disabled`. Поле `access_checked_at` показывает время проверки доступа, `checked_at` — время последней попытки чтения файла. При изменении настроек перезапускай API и воркер вместе. Воркер сверяет список разрешений, доступа к каталогу у него нет. Возврат прежней конфигурации восстановит доступ к сохранённым данным. Для окончательного отключения используй отзыв.
-
-**Отзыв необратим для этого подключения.** `POST /api/v1/sources/{id}/revoke` с ключом команды и `DELETE /api/v1/sources/{id}` останавливают связанные активные запуски, удаляют сохранённые ревизии источника, очищают выходы шагов и тестовые сводки этих запусков. Остаются служебные записи и статус `revoked`. Исходные файлы сохраняются. Откат схемы к N05 при наличии подключений или графов с новыми узлами заблокирован.
-
-## N07 · Модели и затраты
-
-### Проверка без ключей
-
-В PowerShell из корня проекта подними API и запусти пять тестовых прогонов. Если стек N06 уже запущен, сначала останови его соответствующей командой `down` без удаления томов.
-
-```powershell
-docker compose up --build --wait api
-uv run --locked python scripts/demo_models.py
-```
-
-[Скрипт](scripts/demo_models.py) создаёт новый тестовый граф. Каждый прогон использует профиль `demo`. В нём ответы имитируются локально, реальных вызовов провайдера и расходов нет. Две модельные операции — извлечение задач и составление текста сводки.
-
-| Сценарий | Результат | Занято вызовов |
-|---|---|---|
-| Обычный ответ | `succeeded` | 2 |
-| Один невалидный ответ, исправление удалось | `succeeded` | 3 |
-| Ответ снова не прошёл проверку | `partial`, сохранены явные задачи и встречи | 3 |
-| Модель недоступна | `partial`, результаты с предупреждениями | 2 |
-| На весь граф выделен один вызов | `failed`, причина `model_call_limit` | 1 |
-
-Выбери ID из строки `runs/…` без префикса. В журнале видны отдельные попытки, причина повтора и длительность. Исходные заметки, промпты и ответы в этот журнал не записываются. Текст сводки находится в поле `narrative` шага `compose_brief`. Структурированные факты хранятся отдельно в `output`.
-
-```powershell
-$api = 'http://127.0.0.1:3730/api/v1'
-Invoke-RestMethod "$api/model-profiles" | ConvertTo-Json -Depth 6
-$id = Read-Host 'ID запуска'
-$usage = Invoke-RestMethod "$api/runs/$id/usage"
-$usage.totals
-$usage.calls | Format-Table sequence, node_id, purpose, outcome, latency_ms, simulated
-(Invoke-RestMethod "$api/runs/$id/steps") | Format-Table node_id, status, narrative, warnings
-docker compose --profile api down
-```
-
-### Параметры запуска
-
-В тело `POST /api/v1/versions/{id}/runs` можно добавить объект `model`. По умолчанию выбран `demo`. Пример для проверки невалидного ответа
-
-```json
-{
-  "profile": "demo",
-  "scenario": "invalid",
-  "max_calls": 5,
-  "max_step_calls": 3,
-  "max_cost_micros": 0,
-  "max_elapsed_seconds": 300
-}
-```
-
-Профиль, тариф и лимиты фиксируются в снимке запуска. Лимит вызовов включает повторы и одну разрешённую попытку исправления на узел. Цена указана в миллионных долях доллара. `null` означает отсутствие оценки. Если задан денежный предел, а цена неизвестна, API отклонит запрос. Вызов с неподтверждённым результатом остаётся в бюджете со статусом `unconfirmed`. Ограничение времени отсчитывается от создания запуска. На один модельный шаг отводится до 60 секунд. Модель не получает инструментов.
-
-Каждое обращение к локальному провайдеру ограничено общим сроком, включая получение ответа по частям. Из 60 секунд шага три оставлены на завершение и запись результата. При таймауте сохраняются явные задачи и встречи с предупреждением. При исчерпании квоты ветка останавливается.
-
-Модель может пропустить заметки без задач. Она возвращает индексы выбранных записей и их заголовки. Движок сам связывает их со статусами и источниками, затем применяет лимит числа задач. При слиянии веток с разными заголовками одной ревизии сохраняется заголовок левого входа. Противоречия в остальных полях по-прежнему считаются ошибкой.
-
-В один запрос помещается до 3072 байт данных в JSON с кодировкой UTF-8. Для извлечения движок берёт целые заметки в исходном порядке. Если очередная заметка не поместилась, он сохраняет её явные данные, продолжает отбор и помечает результат как `partial` с предупреждением `model_context_limit`. Лимит задач применяется после объединения. Если версия промпта или схемы в снимке отличается от версии воркера, шаг возвращает `model_revision_unavailable` без расхода квоты.
-
-### Локальный профиль Live
-
-В обычной сборке Live отключён. Он рассчитан на локальную модель Ollama, которую владелец уже установил. [Дополнительная конфигурация](compose.models.yaml) ожидает подготовленный каталог `.local/ollama-models` со структурой `blobs` и `manifests`. Сервис модели изолирован от внешней сети. Каталог подключается только для чтения. Автоматической загрузки весов нет.
-
-Для отдельного теста с локальной моделью задай в PowerShell переменную `$env:NEXUS_OLLAMA_MODEL` с точным именем установленной модели. При необходимости задай `$env:NEXUS_CALL_MICROS` как целочисленную оценку стоимости одного обращения. Это настройка владельца, её нельзя передать в графе или в теле запроса. Для запуска используется команда
-
-```powershell
-docker compose -f compose.yaml -f compose.queue.yaml -f compose.models.yaml --profile queue up --build --wait worker dispatcher
-```
-
-Перед запросом проверь профиль и состав полей через `GET /api/v1/model-profiles`. Для извлечения передаётся текст выбранных заметок. Для сводки передаются заголовки задач и встреч и время начала встреч. В запросе запуска укажи `dispatch = 'background'`, `mode = 'dry_run'` и `model = @{ profile = 'live' }`. Такой запуск действительно обращается к локальной модели. Публикация наружу отключена. Для остановки используй ту же команду Compose, заменив `up --build --wait worker dispatcher` на `down`.
-
-Реальная модель в приёмочных тестах не запускалась. Проверены протокол на тестовых ответах и конфигурация Compose. Откат к N06 при наличии запусков N07 заблокирован, чтобы сохранить их бюджет и журнал.
-
-## N08 · Ежедневная сводка
-
-Из корня проекта в PowerShell при запущенном Docker Desktop с Linux-контейнерами и Compose с поддержкой `!override` выполни
-
-```powershell
-uv run --locked python scripts/demo_daily.py
-```
-
-[Скрипт](scripts/demo_daily.py) создаёт временную базу и API на случайном порту 127.0.0.1. Он проверяет три запуска [графа](examples/daily.json), открывает ссылки на первоисточники и удаляет временные контейнеры и тома. Обычная база на порту 3730 не используется. Ключи и модель не нужны.
-
-| Сценарий | Что видно во вторник 6 января 2026 года в 09:00 UTC |
-|---|---|
-| `normal` | `succeeded`. Одна задача A в ожидании 49 часов, встреча Design review в 11:00 |
-| `offline` | `partial`. Те же факты, ссылки и два предупреждения о недоступной модели |
-| `calendar` | `partial`. Задача A и предупреждение о календаре. Встречи из прошлого чтения не подставляются |
-
-Чтобы открыть результаты, запусти демо с `--inspect`. Оно напечатает адрес ленты и дождётся Enter. Пока оно работает, выполни во втором окне PowerShell
-
-```powershell
-$feed = Read-Host 'Вставь адрес с окончанием /api/v1/inbox'
-$origin = ([uri]$feed).GetLeftPart([System.UriPartial]::Authority)
-$rows = Invoke-RestMethod $feed
-$rows | Format-Table as_of, status, tasks, events, simulated
-$row = if ($rows.Count -eq 1) { $rows[0] } else { $rows[1] }
-$entry = Invoke-RestMethod "$origin$($row.url)"
-$entry | ConvertTo-Json -Depth 10
-if ($entry.brief.tasks.Count) {
-    Invoke-RestMethod "$origin$($entry.brief.tasks[0].source_url)"
-}
-```
-
-В ленте сначала новые записи. Средняя из трёх соответствует отключённой модели. Для проверки одного сценария используй `--scenario offline`. Порог можно изменить через `--hours 46`. Каждый запуск демо начинает с пустой базы. Адреса работают до завершения скрипта.
-
-### Как считается сводка
-
-Сравнение строгое. При пороге 48 часов ровно 48 часов недостаточно. Дубликат A удаляется по тройке `source_id`, `item_id`, `revision`. B ждёт 47 часов, C завершена. Узел `compose_brief` версии 2 сортирует задачи по ближайшему сроку, затем по длительности ожидания. Задачи без срока идут последними. Лимит в пять задач действует после сортировки и не обрезает встречи. Отсчёт ведётся на момент сводки, повторное чтение ленты его не меняет.
-
-В [примере Markdown](examples/sources/notes/deadline.md) необязательное поле `due_at` содержит время со смещением. Для подключённых файлов выбери `read_notes` версии 3, `extract_tasks` версии 2 и `read_calendar` версии 2. Старый `read_notes` версии 2 оставляет срок пустым. Движок переводит срок в UTC. Метки `overdue`, `today`, `upcoming` означают прошедший срок, оставшуюся часть текущего дня и будущие дни. В точности в момент срока задача ещё не просрочена. Без даты метка равна `null`. При ошибке подключённого календаря в `sources` доступны его ID, причина и время последнего успешного чтения. Исправный пустой календарь даёт `empty` без предупреждения.
-
-### Локальный Inbox
-
-В API на своей установке явно выбери `mode=local` при создании запуска с узлом `inbox`. При ручном исполнении затем вызови `POST /runs/{id}/execute`. Для фонового запуска нужна очередь N05. Повтор команды с тем же ключом возвращает исходный запуск. На узел приходится одна запись в рамках запуска. Режим `dry_run` оставляет личную ленту без изменений. Внешней отправки нет.
-
-| Маршрут относительно `/api/v1` | Результат |
-|---|---|
-| `GET /inbox?limit=20&offset=0` | Доступные записи, числа задач и событий, ссылка `url` на подробности |
-| `GET /inbox/{run_id}/{node_id}` | Факты в `brief`, текст модели в `narrative`, состояние источников и предупреждения |
-| `GET` по `source_url` задачи или встречи | Исходная запись той ревизии, которая использовалась для сводки |
-| `DELETE /inbox/{run_id}/{node_id}` | Убирает запись из ленты. История шагов и исходные файлы сохраняются |
-
-Отзыв источника удаляет связанные записи Inbox и закрывает ссылки. Обновление с N07 сохраняет старые тестовые запуски отдельно. Откат схемы после появления локальных запусков, новых версий узлов или ревизий со сроками заблокирован. При ручном запуске без поля `trigger` время по-прежнему зафиксировано на 09:00 UTC.
-
-## N09 · Расписание и триггеры
-
-### Проверка за один запуск
-
-В PowerShell из корня проекта с запущенным Docker Desktop выполни
-
-```powershell
-uv run --locked python scripts/demo_schedule.py
-```
-
-[Демо](scripts/demo_schedule.py) поднимет отдельный проект Compose с PostgreSQL, Redis, API, диспетчером и воркером. Понадобятся Linux-контейнеры и Compose с поддержкой `!override` и `!reset`. Порт выбирается автоматически.
-
-Первый запуск вручную проверяет 8 марта 2026 года в Нью-Йорке. В 02:30 местных часов в этот день нет, поэтому граф получает 03:00, то есть 07:00 UTC. Личный Inbox остаётся пустым. Затем скрипт создаёт выключенное расписание и включает его на ближайшую минуту с запасом на подготовку. Дождись строки `Scheduled run`. Она означает, что воркер записал одну сводку и скрипт поставил расписание на паузу. При выходе временные контейнеры и тома удаляются. Системное время компьютера менять не нужно.
-
-### Как настроить расписание
-
-Для постоянной локальной базы запусти стек [N05](#n05--очередь-и-восстановление). Для подключённых файлов используй команду [N06](#n06--источники-и-доступ). Планировщик работает внутри сервиса API при включённой очереди. В графе должен быть один корневой узел `schedule`. Подходит [ежедневная сводка](examples/daily.json). Публикация графа сама по себе расписание не включает.
-
-Пример создаёт **выключенное** расписание. Вставь ID уже опубликованной версии из поля `id` ответа на `publish`.
-
-```powershell
-$api = 'http://127.0.0.1:3730/api/v1'
-$versionId = Read-Host 'ID опубликованной версии'
-$body = @{
-    idempotency_key = [guid]::NewGuid().ToString()
-    version_id = $versionId
-    timezone = 'Europe/Berlin'
-    local_time = '09:00'
-    weekdays = @(1, 2, 3, 4, 5)
-    catch_up = $true
-}
-$schedule = Invoke-RestMethod "$api/schedules" -Method Post -ContentType application/json `
-    -Body ($body | ConvertTo-Json)
-$url = "$api/schedules/$($schedule.id)"
-$schedule
-```
-
-Для включения передай `enabled = $true` в следующем блоке. Для паузы повтори блок с `$false`. Каждый вызов с новым ключом считается отдельной командой. При повторе запроса после обрыва связи сохрани исходные тело и ключ.
-
-```powershell
-$current = Invoke-RestMethod $url
-$patch = @{
-    idempotency_key = [guid]::NewGuid().ToString()
-    expected_revision = $current.revision
-    enabled = $true
-}
-Invoke-RestMethod $url -Method Patch -ContentType application/json `
-    -Body ($patch | ConvertTo-Json)
-Invoke-RestMethod "$url/history?limit=20&offset=0"
-```
-
-- `GET /api/v1/schedules` показывает все расписания. `next_day` задаёт местную дату, `next_at` показывает момент в UTC. На паузе оба поля пусты. Дни недели нумеруются от 1 (понедельник) до 7 (воскресенье). По умолчанию выбраны будни.
-- Одно расписание относится к паре из процесса и ID триггера. Новый `publish` не переключает его автоматически. В `PATCH` можно передать другую опубликованную `version_id` того же процесса с тем же ID триггера. При конфликте ревизии обнови данные через GET.
-- Время задаётся с точностью до минуты в зоне IANA. При повторе часа выбирается первое вхождение. Несуществующее время переносится на первый доступный момент с точностью до секунды. В журнале сохраняется ключ с исходными местными датой, временем, зоной и правилом перехода.
-- В первую минуту событие считается своевременным (`scheduled`). После простоя выполняется только последнее событие с задержкой не более двух часов (`catch_up`). Причины пропусков включают `superseded`, `too_late` и `catch_up_disabled`. Пауза не отменяет созданный запуск. При возобновлении пропущенные дни видны как `paused`. При изменении времени, зоны, дней или версии необработанные события старого расписания помечаются `reconfigured`. Если изменить только `catch_up`, ближайшее событие сохраняется.
-- В автоматическом режиме используется имитация модели с нулевой стоимостью. Граф с узлом Inbox работает в режиме `local`, остальные графы запускаются в `dry_run`. Для встроенных источников пример недели повторяется по дням недели с переносом на даты запуска. Для подключённых источников используется снимок выбранных файлов. Границы дня для встреч и сроков определяются зоной запуска. Без разрешения на источник в журнале появится `source_denied` без ID запуска.
-
-### Ручная проверка без изменения расписания
-
-Для `POST /api/v1/versions/{id}/runs` передай тело по образцу ниже с новым ключом. Затем вызови `POST /api/v1/runs/{run_id}/execute` с собственным `idempotency_key`. В `GET /api/v1/runs/{run_id}/steps` первый узел покажет выбранный момент. Ручная проверка не занимает автоматическое событие.
-
-```json
-{
-  "idempotency_key": "n09.manual.example",
-  "mode": "dry_run",
-  "trigger": {"timezone": "America/New_York", "local_time": "01:30"},
-  "input_refs": [{"dataset": "synthetic-weekly-v1", "day": "2026-11-01"}]
-}
-```
-
-Ожидаемое время первого вхождения — 05:30 UTC. Для подключённых источников укажи `dataset = 'connected'`. Прежний набор `synthetic-2026-W02-v1` сохраняет исходные даты и моменты. При обновлении с N08 старые запуски продолжаются без автоматического расписания. После создания расписания или запуска с явным триггером откат схемы к N08 заблокирован.
-
-Поддерживаются новая база и обновление с N08. Промежуточная сборка `98d41af` использовала другой формат снимка местной даты. Её временные тестовые базы удалены.
-
-## N10 · Работа с черновиком
-
-Открой [редактор Nexus](http://127.0.0.1:3730/editor/). Если сервер остановлен или это первый запуск, из корня проекта в PowerShell выполни команды ниже. Понадобятся Node.js 24, npm и Docker Desktop с Linux-контейнерами.
-
-```powershell
+```sh
 npm --prefix web ci --ignore-scripts --no-fund --no-audit
 npm --prefix web run build
 docker compose -f compose.yaml -f compose.editor.yaml --profile api up --build --wait api
 ```
 
-При пустой базе открывается пример Daily briefing. Он попадёт в базу при первой правке, сохранении, проверке или публикации. Для создания своей схемы нажми название графа на тёмной панели или кнопку меню на телефоне. Введи имя и выбери стартовый узел. Пункт Daily briefing создаёт копию примера.
+Open [Nexus on localhost](http://127.0.0.1:3730/editor/). On an empty database, the editor opens **Daily briefing**.
 
-1. Выбери узел в палитре. Перетаскивай блоки за середину и соединяй порты за кружки. С клавиатуры выбери блок через Tab и Enter. Стрелки двигают его, а в Connections можно выбрать вход и совместимый выход.
-2. Открой Filter waiting и введи целое число часов. Подожди статуса Saved. Для отмены и повтора нажми Ctrl+Z и Ctrl+Y. История действует до смены графа или перезагрузки вкладки.
-3. Нажми Validate. Если типы несовместимы, проверь названия и типы портов в сообщении. Disconnect удаляет связь. Fit возвращает весь граф в видимую область.
-4. Нажми Publish для создания локальной версии. Повтор той же команды для той же ревизии возвращает существующую версию. Запуск графа и включение расписания остаются отдельными действиями.
+1. Select **Filter waiting** and change the threshold from 48 to 24 hours.
+2. Wait for **Saved**, then choose **Validate** to check the graph and its typed connections.
+3. Choose **Publish** to create a local version. Publishing leaves execution and scheduling off.
 
-Если две вкладки изменили один граф, Save a copy сохранит правки второй вкладки отдельно. Reload загрузит более свежий черновик с сервера. Для остановки без удаления данных выполни `docker compose -f compose.yaml -f compose.editor.yaml --profile api down`.
+If another tab saved a newer revision, choose **Save a copy** to keep your edits or **Reload** to use the newer draft.
 
-Для [практики N10](learning/N10/index.md) после сборки выполни следующие команды. В Windows браузерные проверки используют Edge. Нужен также uv. Скрипт запускает свою базу PostgreSQL на время проверки, открывает API на случайном локальном порту и удаляет тестовые контейнеры и тома при завершении.
+Stop the editor and database while keeping the data volume.
 
-```powershell
+```sh
+docker compose -f compose.yaml -f compose.editor.yaml --profile api stop
+```
+
+## What runs locally
+
+| Component | Role |
+| --- | --- |
+| React, TypeScript, React Flow | Graph editing, keyboard controls, undo and redo, autosave, conflict recovery |
+| Python, FastAPI, PostgreSQL | Node contracts, graph validation, draft revisions, published versions, execution records and inbox items |
+| Celery and Redis | Optional background execution and recovery after worker interruptions |
+| Model adapters | Recorded responses by default, structured output checks, retries, fallback and per-run budgets |
+
+The editor setup starts the API and database only. Scheduling requires the optional queue configuration. The examples use synthetic data and local delivery. Real model weights have not been tested. Keep the API on loopback.
+
+## Development checks
+
+Install uv for the Python checks. The integration suite needs Docker. Run the browser checks after building the editor. They use an isolated database and a temporary local API. On Windows, the browser suite uses Edge.
+
+```sh
+uv run --locked python scripts/check.py
+uv run --locked python -m pytest integration
 npm --prefix web test
 npm --prefix web run test:browser
 ```
 
-Для проверки конкретной ревизии используй `POST /api/v1/workflows/{id}/validate?expected_revision=3`. Без параметра API проверит актуальную ревизию. При конфликте сервер вернёт HTTP 409. Сравни изменения с текущим черновиком перед повторной записью.
+## Further reading
 
-## Проверки
-
-Для разработки нужен uv. При первом запуске он загрузит инструменты из `uv.lock`. Первая команда проверяет форматирование, код, типы и тесты, включая запросы к API внутри процесса. Вторая добавляет проверки миграций и конкурирующих записей в отдельной временной PostgreSQL, сборку обоих образов и сравнение результатов демо N01 с Compose, восстановление после сбоя воркера, чтение файлов с отзывом доступа и три сценария ежедневной сводки N08, затем запуск по расписанию N09. Команды для проверки API по HTTP приведены выше.
-
-```powershell
-uv run --locked python scripts/check.py
-uv run --locked python scripts/check.py --compose
-```
-
-[Исходная спецификация](SPEC.md) · [Решения и прогресс](DECISIONS.md) · [Разбор N01](learning/N01/index.md) · [Разбор N02](learning/N02/index.md) · [Разбор N03](learning/N03/index.md) · [Разбор N04](learning/N04/index.md) · [Разбор N05](learning/N05/index.md) · [Разбор N06](learning/N06/index.md) · [Разбор N07](learning/N07/index.md) · [Разбор N08](learning/N08/index.md) · [Разбор N09](learning/N09/index.md)
-
-Проверки проводились только на синтетических данных.
+- [Russian guide](README.ru.md) covers the individual demos, API calls, queue setup and scheduling.
+- [Project specification](SPEC.md) describes the longer-term plan in Russian.
+- [Editor walkthrough](learning/N10/index.md) and [verification notes](learning/N10/review.md) cover the latest local milestone.

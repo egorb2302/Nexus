@@ -22,6 +22,6 @@ Initial range `4712ec7..a0c33a6`. No critical or high findings. All three new re
 | F2 medium | A blocked strict merge without a failed source produced a null run reason. Fall back to the causal blocked code. Run and final event both show required_input_skipped. |
 | F3 low | A queued demo fault reference could survive an incompatible downgrade. Refuse downgrade with these references, N04-only node contracts or execution history. Seeded rollback test preserves the queued request. |
 
-Independent confirmation of `a0c33a6..13a6549` closed F1–F3. One low operational limitation remains. Offline downgrades only. Stop the API and other writers first, since a write between the migration checks and table removal would invalidate the checks. Documented in the [README](../../README.md#n04--исполнение-графа).
+Independent confirmation of `a0c33a6..13a6549` closed F1–F3. One low operational limitation remains. Offline downgrades only. Stop the API and other writers first, since a write between the migration checks and table removal would invalidate the checks. Documented in the [README](../../README.ru.md#n04--исполнение-графа).
 
 N04 uses a bounded sequential driver. Recovery was manual at a committed step boundary. No broker, automatic retry, mid-handler recovery or SSE delivery was tested. Learning remains pending.
