@@ -1,0 +1,13 @@
+A screenshot of the first screen of an award-winning website (Awwwards Site of the Day level), one landscape image of 1536x1024 that is exactly one 1536x1024 desktop browser viewport. No browser chrome, no device mockup, no perspective. Tactile, playful, airy, pixel-tidy, real readable English text, a working visual workflow editor.
+
+Product: Nexus. Build a private daily briefing by linking typed ports, edit a draft then publish a version. The workflow name is Daily briefing.
+
+Main reference (first attached image, ds-skydive-com-hero.jpg): take its whole composition and its signature. Bright canvas, neat top edge, a group of colorful, tactile objects circling a central action. Rework the signature for our product. Treat the graph as a horseshoe of individually colored, softly dimensional compact object icons. A clock, notebook, calendar, checklist, funnel, merging branches, deduplication stamp, folded report and inbox tray with black labels underneath, smooth arrowed cables connecting functional sockets. Selected filter in the middle with its own floating white Hours stepper directly below it. Wide white breathing room. No sidebars. Rounded geometric workflow title centered in header. Grouped floating palette dock along bottom with icon keys and captions. Do not reproduce the reference's people, portraits, marketing headline or brand.
+Text on the screen:
+- Header 60 px. Small original split-path symbol beside "Nexus" 15 px, "Daily briefing", "Draft", "Saved", undo and redo icons, "Validate", "Publish" 38 px tall.
+- One actual graph in the workspace. Each name appears ONCE on canvas. Schedule branches to Read notes and Read calendar. Read notes leads to Extract tasks then Filter waiting. Read calendar and Filter waiting both feed Merge. Merge leads to Deduplicate then Compose brief then Inbox. Arrow direction unambiguous. No crossing cables, no overlaps. Keep nodes compact and align connectors to real ports.
+- Active node "Filter waiting", editable "Hours" number input 48 with minus and plus controls. Palette "Add node" with Sources, Transform, Output. Zoom controls and fit.
+Scale: navigation 13 to 15 px, body 15 to 17 px, buttons 36 to 42 px tall. The connected workflow owns the screen.
+Palette: #fafafa canvas, #191919 labels and command, #6952d8 focus, apricot, leaf and cornflower icon faces.
+No extra objects, no cursor or hand. Only short English functional labels. No landing page.
+Pass this text to the image tool verbatim together with the attached images; add no style words of your own.
