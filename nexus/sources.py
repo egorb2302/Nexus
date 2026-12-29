@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 def connected(graph: Graph) -> dict[str, tuple[UUID, str]]:
     readers = [n for n in graph.nodes if n.type in {"read_calendar", "read_notes"}]
-    refs = {n.id: (UUID(str(n.config["sourceRef"])), n.type[5:]) for n in readers if n.version == 2}
+    refs = {n.id: (UUID(str(n.config["sourceRef"])), n.type[5:]) for n in readers if n.version >= 2}
     if refs and len(refs) != len(readers):
         raise StorageError(422, "mixed_sources", "Use one reader generation per graph")
     return refs
@@ -240,6 +240,10 @@ class Sources:
             )
             self.conn.execute(
                 text("DELETE FROM demo_inbox WHERE workspace_id=:space AND run_id=:run"),
+                job.params,
+            )
+            self.conn.execute(
+                text("DELETE FROM local_inbox WHERE workspace_id=:space AND run_id=:run"),
                 job.params,
             )
         self.conn.execute(

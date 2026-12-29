@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from psycopg.types.json import Jsonb
 from sqlalchemy import text
 
 from .engine import Outcome, Work
@@ -183,18 +182,6 @@ def finish(store: Store, attempt: Attempt, result: Outcome, *, transient: bool =
 
 def commit_result(job: Execution, work: Work, result: Outcome) -> None:
     state = job.complete(work, result)
-    if work.plan.nodes[work.node_id].type == "inbox" and result.status == "succeeded":
-        parent, _ = work.plan.incoming[work.node_id]["item"]
-        job.store.conn.execute(
-            text("""INSERT INTO demo_inbox(workspace_id, run_id, node_id, item_id, brief)
-                    VALUES (:space, :run, :node, :item, :brief)"""),
-            {
-                **job.params,
-                "node": work.node_id,
-                "item": result.output["item_id"],
-                "brief": Jsonb(work.previous[parent].output),
-            },
-        )
     job.close_delivery()
     if state["status"] == "running":
         ordinal = len(work.previous) + 2

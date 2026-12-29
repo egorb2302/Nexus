@@ -99,7 +99,7 @@ def test_one_root() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "code"),
     [
-        ("version", 2, "unknown_version"),
+        ("version", 99, "unknown_version"),
         ("version", True, "invalid_graph"),
         ("type", "send", "unknown_type"),
         ("id", "start", "duplicate_node"),

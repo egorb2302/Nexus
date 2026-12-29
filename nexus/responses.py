@@ -1,8 +1,9 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel
 
-from .contracts import Graph
+from .contracts import Event, Graph, Task
 from .revisions import ConnectedRef, DemoRef, Document, Position
 
 
@@ -107,6 +108,57 @@ class InboxRecord(BaseModel):
     item_id: str
     brief: Document
     created_at: AwareDatetime
+
+
+class BriefHeader(BaseModel):
+    run_id: UUID
+    node_id: str
+    item_id: str
+    created_at: AwareDatetime
+    dataset: str
+    simulated: bool
+    status: Literal["succeeded", "partial"]
+
+
+class BriefListing(BriefHeader):
+    url: str
+    as_of: AwareDatetime
+    tasks: int
+    events: int
+
+
+class BriefSource(BaseModel):
+    node_id: str
+    kind: Literal["notes", "calendar"]
+    source_id: str
+    revision: int | None
+    checked_at: AwareDatetime | None
+    last_success_at: AwareDatetime | None
+    error_code: str | None
+    status: Literal["ok", "empty", "unavailable"]
+
+
+class DailyTask(Task, strict=False):
+    source_url: str
+    waiting_seconds: int | None
+    due_state: Literal["overdue", "today", "upcoming"] | None
+
+
+class DailyEvent(Event, strict=False):
+    source_url: str
+
+
+class DailyFacts(BaseModel):
+    as_of: AwareDatetime
+    tasks: list[DailyTask]
+    events: list[DailyEvent]
+
+
+class DailyBrief(BriefHeader):
+    brief: DailyFacts
+    narrative: str | None
+    warnings: list[str]
+    sources: list[BriefSource]
 
 
 class EventRecord(BaseModel):

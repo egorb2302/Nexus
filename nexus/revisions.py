@@ -71,7 +71,7 @@ class StartRun(Command):
     dispatch: Literal["manual", "background"] = Field(
         default="manual", exclude_if=lambda value: value == "manual"
     )
-    mode: Literal["dry_run"]
+    mode: Literal["dry_run", "local"]
     input_refs: list[DemoRef | ConnectedRef] = Field(min_length=1, max_length=1)
 
 

@@ -82,6 +82,7 @@ def extract(notes: list[Document], limit: int, *, connected: bool = False) -> li
                 else model.title(note["text"]),
                 "status": note["status"],
                 "waiting_since": note["waiting_since"],
+                "due_at": note.get("due_at"),
                 "source_ref": note["source_ref"],
                 "confidence_basis": "explicit_status",
             }
@@ -89,6 +90,19 @@ def extract(notes: list[Document], limit: int, *, connected: bool = False) -> li
         if len(tasks) == limit:
             break
     return tasks
+
+
+def priority(task: Document) -> tuple[Any, ...]:
+    ref = task["source_ref"]
+    return (
+        task.get("due_at") is None,
+        datetime.fromisoformat(task["due_at"]) if task.get("due_at") else None,
+        task.get("waiting_since") is None,
+        datetime.fromisoformat(task["waiting_since"]) if task.get("waiting_since") else None,
+        ref["source_id"],
+        ref["item_id"],
+        ref["revision"],
+    )
 
 
 def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tuple[str, Any]:
@@ -100,7 +114,10 @@ def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tup
         case "schedule":
             return "out", {"occurred_at": now.isoformat()}
         case "read_notes":
-            return "notes", active_notes(snapshot)
+            notes = active_notes(snapshot)
+            if node.version == 2:
+                notes = [{k: v for k, v in n.items() if k != "due_at"} for n in notes]
+            return "notes", notes
         case "read_calendar":
             if snapshot.get("unavailable") == "calendar":
                 raise ValueError("calendar_unavailable")
@@ -132,13 +149,21 @@ def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tup
             return "input", {key: unique(items) for key, items in inputs["input"].items()}
         case "compose_brief":
             data = inputs.get("input", inputs)
+            tasks = unique(data["tasks"])
+            events = data.get("events", [])
+            if node.version == 2:
+                tasks.sort(key=priority)
+                events = unique(events)
             return "brief", {
                 "as_of": now.isoformat(),
-                "tasks": unique(data["tasks"])[: config["limit"]],
-                "events": sorted(data.get("events", []), key=lambda event: event["starts_at"]),
+                "tasks": tasks[: config["limit"]],
+                "events": sorted(
+                    events, key=lambda event: datetime.fromisoformat(event["starts_at"])
+                ),
             }
         case "inbox":
-            return "saved", {"item_id": f"dry-run/{run_id}/{node.id}"}
+            prefix = "local" if snapshot.get("local_inbox") else "dry-run"
+            return "saved", {"item_id": f"{prefix}/{run_id}/{node.id}"}
         case _:
             raise ValueError("unsupported_handler")
 

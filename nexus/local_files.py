@@ -113,22 +113,28 @@ def clean(value: str) -> str:
 
 def note(key: str, raw: str) -> Document:
     lines = raw.splitlines()
-    if len(lines) < 5 or lines[0].strip() != "---" or lines[3].strip() != "---":
+    if len(lines) < 5 or lines[0].strip() != "---":
+        raise SourceFault("invalid_note")
+    end = 3 if lines[3].strip() == "---" else 4
+    if lines[end].strip() != "---":
         raise SourceFault("invalid_note")
     fields = {}
-    for line in lines[1:3]:
-        name, _, value = line.partition(":")
+    for line in lines[1:end]:
+        name, sep, value = line.partition(":")
+        if not sep or name in fields or name not in {"status", "waiting_since", "due_at"}:
+            raise SourceFault("invalid_note")
         fields[name] = value
-    if set(fields) != {"status", "waiting_since"} or fields["status"].strip() not in {
+    if "waiting_since" not in fields or fields.get("status", "").strip() not in {
         "waiting",
         "done",
     }:
         raise SourceFault("invalid_note")
     return {
         "item_id": key,
-        "text": clean("\n".join(lines[4:])),
+        "text": clean("\n".join(lines[end + 1 :])),
         "status": fields["status"].strip(),
         "waiting_since": instant(fields["waiting_since"].strip()),
+        **({"due_at": instant(fields["due_at"].strip())} if "due_at" in fields else {}),
     }
 
 

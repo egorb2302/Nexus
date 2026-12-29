@@ -29,7 +29,7 @@ def exercise(client: httpx.Client) -> None:
         "sources", json={"kind": "notes", "files": ["notSelected"], "idempotency_key": "denied"}
     )
     assert denied.status_code == 422 and "notSelected" not in denied.text
-    notes = connect("notes", "review")
+    notes = connect("notes", "deadline")
     calendar = connect("calendar", "team")
     free = connect("calendar", "free")
     meeting = connect("calendar", "meeting")
@@ -38,16 +38,18 @@ def exercise(client: httpx.Client) -> None:
     assert event["starts_at"] == "2026-01-06T11:00:00Z"
     assert get(f"sources/{calendar}/items")[0]["starts_at"] == event["starts_at"]
     print("Selected Markdown, JSON and ICS. Empty calendar valid. Unselected file denied.")
-    graph = json.loads(Path("examples/morning.json").read_text(encoding="utf-8"))
+    graph = json.loads(Path("examples/daily.json").read_text(encoding="utf-8"))
     for node in graph["nodes"]:
         if node["type"] in {"read_calendar", "read_notes"}:
             ref = calendar if node["type"] == "read_calendar" else notes
-            node.update(version=2, config={"sourceRef": ref})
+            node.update(version=3 if ref == notes else 2, config={"sourceRef": ref})
+        if node["type"] == "extract_tasks":
+            node["version"] = 2
     workflow = post("workflows", name="Source demo", graph=graph)
     version = post(f"workflows/{workflow['id']}/publish", expected_revision=1)
     start = f"versions/{version['id']}/runs"
     body = dict(
-        mode="dry_run",
+        mode="local",
         dispatch="background",
         input_refs=[{"dataset": "connected", "day": "2026-01-06"}],
     )
@@ -65,16 +67,30 @@ def exercise(client: httpx.Client) -> None:
     assert len(brief["tasks"]) == len(brief["events"]) == 1
     assert brief["tasks"][0]["source_ref"] == {
         "source_id": notes,
-        "item_id": "review",
+        "item_id": "deadline",
         "revision": 1,
     }
     assert brief["events"][0]["source_ref"]["source_id"] == calendar
     assert brief["events"][0]["starts_at"] == event["starts_at"]
+    link = f"inbox/{receipt['run_id']}/save"
+    task = get(link)["brief"]["tasks"][0]
+    assert task["due_state"] == "overdue" and task["waiting_seconds"] == 49 * 3600
+    origin = task["source_url"].removeprefix("/api/v1/")
+    assert get(origin)["due_at"] == "2026-01-06T08:30:00Z"
+    assert get("inbox")[0]["run_id"] == receipt["run_id"]
     print(f"{run} succeeded with {len(get(f'{run}/steps'))} steps. One task and one event.")
     usage = get(f"{run}/usage")
     assert usage["totals"]["model_calls"] == 2 and "prototype" not in str(usage).lower()
     post(f"sources/{notes}/revoke")
-    for path in [f"sources/{notes}/items", f"{run}/steps", f"{run}/inbox", f"{run}/usage"]:
+    assert get("inbox") == []
+    for path in [
+        f"sources/{notes}/items",
+        f"{run}/steps",
+        f"{run}/inbox",
+        f"{run}/usage",
+        link,
+        origin,
+    ]:
         assert client.get(path).status_code == 403
     assert client.post(start, json={**body, "idempotency_key": "after"}).status_code == 403
     deleted = client.delete(f"sources/{calendar}").raise_for_status().json()

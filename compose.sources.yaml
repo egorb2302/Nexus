@@ -1,4 +1,4 @@
-x-source-files: &selection '{"review":"notes/review.md","team":"calendar.json","free":"empty.json","meeting":"meeting.ics"}'
+x-source-files: &selection '{"review":"notes/review.md","deadline":"notes/deadline.md","team":"calendar.json","free":"empty.json","meeting":"meeting.ics"}'
 services:
   worker:
     environment:

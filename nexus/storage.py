@@ -180,6 +180,10 @@ class Store:
         settings = policy(body)
         sources = Sources(self)
         snapshot = sources.snapshot(Graph.model_validate(version["graph"]), body)
+        if body.mode == "local":
+            if not any(n["type"] == "inbox" for n in version["graph"]["nodes"]):
+                raise StorageError(422, "missing_inbox", "Local delivery requires an Inbox node")
+            snapshot["local_inbox"] = True
         snapshot["model"] = settings
         result = self.one(
             """INSERT INTO run_inputs(workspace_id, run_id, workflow_version_id, mode,

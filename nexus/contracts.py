@@ -49,6 +49,14 @@ class NoteList(RootModel[list[Note]]):
     pass
 
 
+class DatedNote(Note):
+    due_at: AwareDatetime | None = None
+
+
+class DatedNoteList(RootModel[list[DatedNote]]):
+    pass
+
+
 class TaskList(RootModel[list[Task]]):
     pass
 

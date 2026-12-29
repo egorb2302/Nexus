@@ -1,6 +1,6 @@
 import re
 from collections.abc import Iterator
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
+from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
 from .database import StorageError, check_database, database, unavailable
@@ -19,7 +20,9 @@ from .models import FIELDS
 from .registry import Catalog, catalog
 from .responses import (
     AttemptRecord,
+    BriefListing,
     Comparison,
+    DailyBrief,
     Draft,
     EventRecord,
     InboxRecord,
@@ -421,6 +424,32 @@ def attempts(run_id: UUID, store: Storage) -> list[Document]:
 @router.get("/runs/{run_id}/inbox", response_model=list[InboxRecord])
 def inbox(run_id: UUID, store: Storage) -> list[Document]:
     return Execution(store, run_id).inbox()
+
+
+@router.get("/inbox", response_model=list[BriefListing])
+def list_briefs(
+    store: Storage,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> list[Document]:
+    return local_inbox.feed(store, limit, offset)
+
+
+@router.get("/inbox/{run_id}/{node_id}", response_model=DailyBrief)
+def read_brief(run_id: UUID, node_id: Identifier, store: Storage) -> Document:
+    return local_inbox.detail(store, run_id, node_id)
+
+
+@router.get("/inbox/{run_id}/{node_id}/{kind}/{index}")
+def read_origin(
+    run_id: UUID, node_id: Identifier, kind: Literal["tasks", "events"], index: int, store: Storage
+) -> Document:
+    return local_inbox.origin(store, run_id, node_id, kind, index)
+
+
+@router.delete("/inbox/{run_id}/{node_id}", status_code=204)
+def remove_brief(run_id: UUID, node_id: Identifier, store: Storage) -> None:
+    local_inbox.remove(store, run_id, node_id)
 
 
 app.include_router(router)

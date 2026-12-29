@@ -7,6 +7,7 @@ from sqlalchemy import text
 from .contracts import Graph
 from .database import StorageError
 from .engine import Outcome, Plan, Step, Work, prepare_step, run_status
+from .inbox import save
 from .models import ModelRunner
 from .registry import Catalog
 from .revisions import Document, contracts_for, digest, execution_digest
@@ -97,6 +98,8 @@ class Execution:
         Sources(self.store).authorize_run(self.run_id)
         rows = self.store.conn.execute(
             text("""SELECT node_id, item_id, brief, created_at FROM demo_inbox
+                    WHERE workspace_id=:space AND run_id=:run
+                    UNION ALL SELECT node_id, item_id, brief, created_at FROM local_inbox
                     WHERE workspace_id=:space AND run_id=:run ORDER BY created_at, node_id"""),
             self.params,
         )
@@ -148,7 +151,7 @@ class Execution:
             self.transition("failed", "invalid_snapshot_graph")
             return None
         if (
-            run["mode"] != "dry_run"
+            (run["mode"] == "local") != run["snapshot"].get("local_inbox", False)
             or contracts_for(graph, catalog) != run["contracts"]
             or execution_digest(run["graph"], run["contracts"]) != run["digest"]
             or digest(run["snapshot"]) != run["input_digest"]
@@ -157,7 +160,12 @@ class Execution:
             return None
         completed = {
             row["node_id"]: Outcome(
-                row["status"], row["port"], row["output"], row["error_code"], tuple(row["warnings"])
+                row["status"],
+                row["port"],
+                row["output"],
+                row["error_code"],
+                tuple(row["warnings"]),
+                row["narrative"],
             )
             for row in self.steps()
         }
@@ -180,6 +188,7 @@ class Execution:
 
     def complete(self, work: Work, outcome: Outcome) -> Document:
         self.save_step(Step(work.node_id, work.input_digest, outcome), len(work.previous) + 1)
+        save(self.store, work, outcome)
         completed = {**work.previous, work.node_id: outcome}
         status = run_status(work.plan, completed)
         if status == "running":

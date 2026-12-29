@@ -3,6 +3,7 @@ import secrets
 import subprocess
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -11,9 +12,31 @@ from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from nexus import local_files
 from nexus.database import SCHEMA, database
 
 IMAGE = "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+
+
+@pytest.fixture
+def files(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    sample = Path("examples/sources")
+    data = {
+        "review.md": (sample / "notes/review.md").read_text(),
+        "team.json": (sample / "calendar.json").read_text(),
+    }
+    monkeypatch.setenv("NEXUS_QUEUE", "1")
+    monkeypatch.setenv(
+        "NEXUS_SOURCE_FILES", '{"note":"review.md","events":"team.json","absent":"missing.md"}'
+    )
+
+    def read(name: str) -> str:
+        if name not in data:
+            raise OSError("private file detail")
+        return data[name]
+
+    monkeypatch.setattr(local_files, "read_file", read)
+    return data
 
 
 def docker(*args: str, **kwargs: str) -> str:

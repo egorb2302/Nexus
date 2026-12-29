@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {"id":"start","type":"schedule","version":1,"config":{}},
+    {"id":"notes","type":"read_notes","version":1,"config":{"sourceRef":"demo-notes"}},
+    {"id":"calendar","type":"read_calendar","version":1,"config":{"sourceRef":"demo-calendar"}},
+    {"id":"extract","type":"extract_tasks","version":1,"config":{"maxItems":20}},
+    {"id":"waiting","type":"filter_waiting","version":1,"config":{"hours":48}},
+    {"id":"join","type":"merge","version":2,"config":{"onCalendarError":"partial"}},
+    {"id":"unique","type":"deduplicate","version":1,"config":{}},
+    {"id":"brief","type":"compose_brief","version":2,"config":{"limit":5}},
+    {"id":"save","type":"inbox","version":1,"config":{}}
+  ],
+  "edges": [
+    {"from":"start.out","to":"notes.trigger"},
+    {"from":"start.out","to":"calendar.trigger"},
+    {"from":"notes.notes","to":"extract.notes"},
+    {"from":"extract.tasks","to":"waiting.tasks"},
+    {"from":"waiting.tasks","to":"join.tasks"},
+    {"from":"calendar.events","to":"join.events"},
+    {"from":"join.input","to":"unique.input"},
+    {"from":"unique.input","to":"brief.input"},
+    {"from":"brief.brief","to":"save.item"}
+  ]
+}

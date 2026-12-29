@@ -7,10 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from alembic import command as migrations
-from alembic.config import Config
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 
 from nexus import models
 from nexus.budget import Limit, reserve_call
@@ -21,7 +18,7 @@ from nexus.revisions import Document
 from nexus.storage import Store
 from nexus.worker import deliver
 
-from .test_execution import command, request
+from .test_execution import check_guard, command, request
 from .test_queue import expire, pending, take
 
 
@@ -173,8 +170,7 @@ def test_elapsed_limit_and_history() -> None:
     assert command(path, "execute") == "failed"
     assert request(path).json()["error_code"] == "time_limit"
     assert not request(f"{path}/usage").json()["calls"]
-    with pytest.raises(DBAPIError, match="Cannot remove model policy"):
-        migrations.downgrade(Config("alembic.ini"), "0005")
+    check_guard("0006", "Cannot remove model policy")
 
 
 def test_lost_worker_keeps_charge() -> None:

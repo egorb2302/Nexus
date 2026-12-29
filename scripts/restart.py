@@ -50,7 +50,7 @@ def exercise(client: httpx.Client, compose: list[str]) -> None:
         result: dict[str, str] = client.post(path, json=data).raise_for_status().json()
         return result
 
-    graph = json.loads(Path("examples/morning.json").read_text(encoding="utf-8"))
+    graph = json.loads(Path("examples/daily.json").read_text(encoding="utf-8"))
     draft = post("workflows", name="Recovery", graph=graph, idempotency_key="draft")
     version = post(
         f"workflows/{draft['id']}/publish", expected_revision=1, idempotency_key="publish"
@@ -59,7 +59,7 @@ def exercise(client: httpx.Client, compose: list[str]) -> None:
     body = dict(
         idempotency_key="once",
         dispatch="background",
-        mode="dry_run",
+        mode="local",
         input_refs=[{"dataset": "synthetic-2026-W02-v1", "day": "2026-01-06"}],
     )
     receipt = post(start, **body)
@@ -116,6 +116,11 @@ def exercise(client: httpx.Client, compose: list[str]) -> None:
     assert len(attempts) == 10 and len(steps) == 9 and previous == steps[:-1]
     assert attempts[-2]["status"] == "expired" and attempts[-1]["status"] == "completed"
     assert len(inbox) == 1 and inbox[0]["brief"] == steps[-2]["output"]
+    feed = client.get("inbox").raise_for_status().json()
+    assert len(feed) == 1 and feed[0]["run_id"] == receipt["run_id"]
+    detail = client.get(f"inbox/{receipt['run_id']}/save").raise_for_status().json()
+    assert detail["brief"]["tasks"][0]["waiting_seconds"] == 49 * 3600
+    assert detail["narrative"] and detail["simulated"]
     usage = client.get(f"{run}/usage").raise_for_status().json()
     assert usage["totals"]["model_calls"] == 2 and usage["totals"]["provider_calls"] == 0
     assert len([e for e in read("events") if e["node_id"] == "save"]) == 1

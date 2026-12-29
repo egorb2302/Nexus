@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
-from nexus import local_files
 from nexus.database import StorageError, database
 from nexus.delivery import finish
 from nexus.sources import Sources
@@ -14,27 +13,6 @@ from nexus.worker import deliver
 
 from .test_execution import command, request
 from .test_queue import pending, take
-
-
-@pytest.fixture
-def files(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    sample = Path("examples/sources")
-    data = {
-        "review.md": (sample / "notes/review.md").read_text(),
-        "team.json": (sample / "calendar.json").read_text(),
-    }
-    monkeypatch.setenv("NEXUS_QUEUE", "1")
-    monkeypatch.setenv(
-        "NEXUS_SOURCE_FILES", '{"note":"review.md","events":"team.json","absent":"missing.md"}'
-    )
-
-    def read(name: str) -> str:
-        if name not in data:
-            raise OSError("private file detail")
-        return data[name]
-
-    monkeypatch.setattr(local_files, "read_file", read)
-    return data
 
 
 def connect(kind: str, alias: str) -> str:
