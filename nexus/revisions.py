@@ -1,15 +1,16 @@
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import Field, FiniteFloat
 
 from .contracts import Contract, Graph, Identifier, Positive
-from .demo import WEEK_ID, RecordedModel, synthetic_day
+from .demo import MONDAY, WEEK_ID, RecordedModel, synthetic_day
 from .registry import Catalog
 from .validation import InvalidGraph, draft_types
+from .wallclock import resolve, zone
 
 type Document = dict[str, Any]
 type Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,128}$")]
@@ -52,6 +53,20 @@ class ConnectedRef(Contract):
     day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
+class WeeklyRef(Contract):
+    dataset: Literal["synthetic-weekly-v1"]
+    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+type ClockTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+type ZoneName = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ManualTrigger(Contract):
+    timezone: ZoneName
+    local_time: ClockTime
+
+
 class ConnectSource(Command):
     kind: Literal["notes", "calendar"]
     files: list[Identifier] = Field(min_length=1, max_length=16)
@@ -67,12 +82,13 @@ class ModelOptions(Contract):
 
 
 class StartRun(Command):
+    trigger: ManualTrigger | None = Field(default=None, exclude_if=lambda value: value is None)
     model: ModelOptions | None = Field(default=None, exclude_if=lambda value: value is None)
     dispatch: Literal["manual", "background"] = Field(
         default="manual", exclude_if=lambda value: value == "manual"
     )
     mode: Literal["dry_run", "local"]
-    input_refs: list[DemoRef | ConnectedRef] = Field(min_length=1, max_length=1)
+    input_refs: list[DemoRef | ConnectedRef | WeeklyRef] = Field(min_length=1, max_length=1)
 
 
 def digest(value: Document) -> str:
@@ -119,6 +135,28 @@ def capture(ref: DemoRef) -> Document:
         data["unavailable"] = ref.unavailable
         data.pop("meetings" if ref.unavailable == "calendar" else "notes")
     return data
+
+
+def weekly(day: date, timezone: str) -> Document:
+    tz = zone(timezone)
+    template = MONDAY + timedelta(days=day.weekday())
+    data = capture(DemoRef(dataset="synthetic-2026-W02-v1", day=str(template)))
+    monday = day - timedelta(days=day.weekday())
+    for collection, field in (("notes", "waiting_since"), ("meetings", "starts_at")):
+        for item in data[collection]:
+            original = datetime.fromisoformat(item[field])
+            local_day = original.date() + (day - template)
+            item[field] = resolve(local_day, original.strftime("%H:%M"), tz).isoformat()
+            ref = item["source_ref"]
+            ref["source_id"] = f"{ref['source_id']}/{timezone}/{monday}"
+            if field == "starts_at":
+                ref["item_id"] = str(day)
+    return {
+        **data,
+        "dataset": "synthetic-weekly-v1",
+        "day": str(day),
+        "template_day": str(template),
+    }
 
 
 def differences(left: Document, right: Document) -> Document:

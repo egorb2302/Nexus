@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -8,7 +8,7 @@ from sqlalchemy import text
 from .contracts import Graph
 from .database import StorageError
 from .local_files import SourceFault, collect, select
-from .revisions import ConnectSource, Document, StartRun, capture, digest
+from .revisions import ConnectSource, Document, StartRun, WeeklyRef, capture, digest, weekly
 
 if TYPE_CHECKING:
     from .storage import Store
@@ -24,6 +24,17 @@ def connected(graph: Graph) -> dict[str, tuple[UUID, str]]:
 
 def unavailable() -> StorageError:
     return StorageError(403, "source_denied", "Source access is unavailable")
+
+
+def in_day(event: Document, snapshot: Document) -> bool:
+    if trigger := snapshot.get("trigger"):
+        instant = datetime.fromisoformat(event["starts_at"])
+        return (
+            datetime.fromisoformat(trigger["day_start"])
+            <= instant
+            < datetime.fromisoformat(trigger["day_end"])
+        )
+    return bool(event["starts_at"][:10] == snapshot["day"])
 
 
 def permitted(row: Document) -> bool:
@@ -155,10 +166,12 @@ class Sources:
         for source, expected in sorted(set(connected(graph).values())):
             self.grant(source, expected)
 
-    def snapshot(self, graph: Graph, body: StartRun) -> Document:
+    def snapshot(self, graph: Graph, body: StartRun, timezone: str = "UTC") -> Document:
         refs = connected(graph)
         ref = body.input_refs[0]
         if ref.dataset != "connected" and not refs:
+            if isinstance(ref, WeeklyRef):
+                return weekly(date.fromisoformat(ref.day), timezone)
             return capture(ref)
         if ref.dataset != "connected" or not refs:
             raise StorageError(422, "input_mismatch", "Match the dataset to the published readers")
@@ -212,9 +225,7 @@ class Sources:
         if kind == "calendar":
             return {
                 **snapshot,
-                "meetings": [
-                    event for event in items if event["starts_at"][:10] == snapshot["day"]
-                ],
+                "meetings": [event for event in items if in_day(event, snapshot)],
             }
         return {**snapshot, "notes": items}
 

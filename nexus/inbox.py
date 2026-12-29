@@ -47,6 +47,7 @@ def context(work: Work) -> Document:
         )
     return {
         "dataset": snapshot["dataset"],
+        "trigger": snapshot.get("trigger"),
         "simulated": snapshot["model"]["simulated"],
         "narrative": work.previous[parent].narrative,
         "warnings": warnings,
@@ -80,12 +81,13 @@ def save(store: Store, work: Work, result: Outcome) -> None:
         )
 
 
-def timing(task: Document, now: datetime) -> Document:
+def timing(task: Document, now: datetime, end: datetime | None = None) -> Document:
     waiting = task.get("waiting_since")
     due = datetime.fromisoformat(task["due_at"]) if task.get("due_at") else None
     state = None
     if due:
-        state = "overdue" if due < now else "today" if due.date() == now.date() else "upcoming"
+        today = due < end if end else due.date() == now.date()
+        state = "overdue" if due < now else "today" if today else "upcoming"
     return {
         "waiting_seconds": int((now - datetime.fromisoformat(waiting)).total_seconds())
         if waiting and task["status"] == "waiting"
@@ -128,11 +130,13 @@ def detail(store: Store, run: UUID, node: str) -> Document:
     )
     brief = row["brief"]
     now = datetime.fromisoformat(brief["as_of"])
+    trigger = row["context"].get("trigger")
+    end = datetime.fromisoformat(trigger["day_end"]) if trigger else None
     for kind in ("tasks", "events"):
         for index, item in enumerate(brief[kind]):
             item["source_url"] = f"/api/v1/inbox/{run}/{node}/{kind}/{index}"
             if kind == "tasks":
-                item.update(timing(item, now))
+                item.update(timing(item, now, end))
     metadata = row.pop("context")
     return {**row, **metadata}
 

@@ -1,5 +1,6 @@
 import os
 from collections.abc import Callable
+from datetime import date, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -18,14 +19,16 @@ from .revisions import (
     Publish,
     SaveDraft,
     StartRun,
+    WeeklyRef,
     contracts_for,
     differences,
     digest,
     draft_data,
     execution_digest,
 )
-from .sources import Sources
+from .sources import Sources, in_day
 from .validation import InvalidGraph, validate_graph
+from .wallclock import resolve, zone
 
 
 class Store:
@@ -173,13 +176,43 @@ class Store:
             raise StorageError(409, "different_workflows", "Select versions of the same workflow")
         return differences(left, right)
 
-    def start(self, version_id: UUID, body: StartRun) -> Document:
+    def start(
+        self, version_id: UUID, body: StartRun, *, automatic: Document | None = None
+    ) -> Document:
         if body.dispatch == "background" and os.getenv("NEXUS_QUEUE") != "1":
             raise StorageError(503, "queue_disabled", "Start Nexus with compose.queue.yaml")
         version = self.version(version_id)
         settings = policy(body)
         sources = Sources(self)
-        snapshot = sources.snapshot(Graph.model_validate(version["graph"]), body)
+        graph = Graph.model_validate(version["graph"])
+        ref = body.input_refs[0]
+        if trigger := body.trigger:
+            if not any(n.type == "schedule" for n in graph.nodes):
+                raise StorageError(422, "wrong_trigger", "A schedule root is required")
+            try:
+                day = date.fromisoformat(ref.day)
+                if not 2 <= day.year <= 9998:
+                    raise ValueError
+            except ValueError:
+                raise StorageError(422, "invalid_date", "Invalid trigger date") from None
+            tz = zone(trigger.timezone)
+            at = resolve(day, trigger.local_time, tz)
+            snapshot = sources.snapshot(graph, body, trigger.timezone)
+            effective = at.astimezone(tz).date()
+            snapshot["trigger"] = {
+                **trigger.model_dump(),
+                "kind": "manual",
+                "occurred_at": at.isoformat(),
+                "day_start": resolve(effective, "00:00", tz).isoformat(),
+                "day_end": resolve(effective + timedelta(days=1), "00:00", tz).isoformat(),
+                **(automatic or {}),
+            }
+            if "meetings" in snapshot:
+                snapshot["meetings"] = [e for e in snapshot["meetings"] if in_day(e, snapshot)]
+        else:
+            if isinstance(ref, WeeklyRef):
+                raise StorageError(422, "missing_trigger", "Weekly demo needs a trigger time")
+            snapshot = sources.snapshot(graph, body)
         if body.mode == "local":
             if not any(n["type"] == "inbox" for n in version["graph"]["nodes"]):
                 raise StorageError(422, "missing_inbox", "Local delivery requires an Inbox node")

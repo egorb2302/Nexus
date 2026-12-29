@@ -44,6 +44,7 @@ from .revisions import (
     SaveDraft,
     StartRun,
 )
+from .schedules import CreateSchedule, EditSchedule, Occurrence, Planner, Schedule, visible
 from .sources import Sources
 from .storage import Store
 from .validation import InvalidGraph, validate_graph
@@ -365,6 +366,38 @@ def compare(version_id: UUID, other_id: UUID, store: Storage) -> Document:
 @router.post("/versions/{version_id}/runs", status_code=202, response_model=RunReceipt)
 def start_run(version_id: UUID, body: StartRun, store: Storage) -> Document:
     return store.once(f"start:{version_id}", body, lambda: store.start(version_id, body))
+
+
+@router.post("/schedules", status_code=201, response_model=Schedule)
+def create_schedule(body: CreateSchedule, store: Storage) -> Document:
+    return store.once("schedule", body, lambda: Planner(store).create(body))
+
+
+@router.get("/schedules", response_model=list[Schedule])
+def schedules(store: Storage) -> list[Document]:
+    return Planner(store).listings()
+
+
+@router.get("/schedules/{schedule_id}", response_model=Schedule)
+def read_schedule(schedule_id: UUID, store: Storage) -> Document:
+    return visible(Planner(store).get(schedule_id))
+
+
+@router.patch("/schedules/{schedule_id}", response_model=Schedule)
+def edit_schedule(schedule_id: UUID, body: EditSchedule, store: Storage) -> Document:
+    return store.once(
+        f"schedule:{schedule_id}", body, lambda: Planner(store).edit(schedule_id, body)
+    )
+
+
+@router.get("/schedules/{schedule_id}/history", response_model=list[Occurrence])
+def occurrence_history(
+    schedule_id: UUID,
+    store: Storage,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> list[Document]:
+    return Planner(store).history(schedule_id, limit, offset)
 
 
 @router.get("/runs/{run_id}", response_model=Run)

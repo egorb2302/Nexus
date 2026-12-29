@@ -47,6 +47,7 @@ def main() -> None:
         run(python, "scripts/restart.py")
         run(python, "scripts/demo_sources.py")
         run(python, "scripts/demo_daily.py")
+        run(python, "scripts/demo_schedule.py")
 
 
 if __name__ == "__main__":

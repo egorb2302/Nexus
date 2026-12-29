@@ -106,7 +106,9 @@ def priority(task: Document) -> tuple[Any, ...]:
 
 
 def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tuple[str, Any]:
-    now = datetime.fromisoformat(f"{snapshot['day']}T09:00:00Z")
+    now = datetime.fromisoformat(
+        snapshot.get("trigger", {}).get("occurred_at", f"{snapshot['day']}T09:00:00Z")
+    )
     config: Document = node.config
     match node.type:
         case "manual":

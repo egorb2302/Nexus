@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel
 
 from .contracts import Event, Graph, Task
-from .revisions import ConnectedRef, DemoRef, Document, Position
+from .revisions import ConnectedRef, DemoRef, Document, Position, WeeklyRef
 
 
 class SourceInfo(BaseModel):
@@ -74,7 +74,7 @@ class RunReceipt(BaseModel):
 
 class Run(RunReceipt):
     dispatch: str
-    input_refs: list[DemoRef | ConnectedRef]
+    input_refs: list[DemoRef | ConnectedRef | WeeklyRef]
     snapshot: Document
     number: int
     digest: str
@@ -155,6 +155,7 @@ class DailyFacts(BaseModel):
 
 
 class DailyBrief(BriefHeader):
+    trigger: Document | None = None
     brief: DailyFacts
     narrative: str | None
     warnings: list[str]

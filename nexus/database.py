@@ -6,7 +6,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 DEMO_SPACE = UUID("bce876df-11ed-41c4-baff-a7a34e679846")
-SCHEMA = "0007"
+SCHEMA = "0008"
 
 
 class StorageError(Exception):
