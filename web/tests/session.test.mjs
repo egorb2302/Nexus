@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { RequestFailure } from "../src/api.ts"
+import { linkIssue } from "../src/graph.ts"
 import { DraftSession } from "../src/session.ts"
 
 const doc = x => ({
@@ -27,6 +28,33 @@ function server() {
     },
   }
 }
+
+test("refuse an unsafe config before it can enter history or a save", async () => {
+  const api = server()
+  const unsafe = doc(1)
+  unsafe.graph.nodes[0] = {
+    id: "waiting", type: "filter_waiting", version: 1, config: JSON.parse('{"hours":9007199254740993}'),
+  }
+  assert.throws(() => new DraftSession("A", { ...unsafe, id: "a", revision: 1 }, api), /waiting.hours/)
+  const session = new DraftSession("A", doc(0), api)
+  for (const hours of [Number.MAX_SAFE_INTEGER + 1, 0, 1.5, Infinity]) {
+    unsafe.graph.nodes[0].config.hours = hours
+    assert.throws(() => session.edit(unsafe), /waiting.hours/)
+  }
+  assert.equal(session.read().canUndo, false)
+  assert.equal(session.read().dirty, false)
+  assert.deepEqual(api.calls, [])
+  unsafe.graph.nodes[0].config.hours = Number.MAX_SAFE_INTEGER
+  session.edit(unsafe)
+  assert.ok(await session.flush())
+})
+
+test("reject malformed port addresses before checking compatibility", () => {
+  for (const address of ["start", ".out", "start.", "start.out.extra", "1.out", "a..b"]) {
+    assert.match(linkIssue(doc(0).graph, { from: address, to: "other.in" }, {}), /port name/)
+    assert.match(linkIssue(doc(0).graph, { from: "start.out", to: address }, {}), /port name/)
+  }
+})
 
 test("no write on open, debounced edits, undo and redo are saved", async () => {
   const api = server()
@@ -97,6 +125,26 @@ test("unknown outcome replays the original body and key before newer edits", asy
   assert.notEqual(api.calls[1][3], api.calls[2][3])
   assert.deepEqual(api.calls[2].slice(0, 3), ["save", 1, 2])
   assert.deepEqual(api.calls[3], ["validate", 2])
+})
+
+test("reopening after a lost publication receipt reuses its command key", async () => {
+  const api = server()
+  const publish = api.publish
+  const saved = { ...doc(1), id: "a", revision: 1, name: "A" }
+  api.publish = async (...args) => {
+    await publish(...args)
+    throw new TypeError("lost reply")
+  }
+  const first = new DraftSession("A", saved, api)
+  await first.submit("publish")
+  assert.equal(first.read().error.code, "unavailable")
+  api.publish = publish
+  const next = new DraftSession("A", saved, api)
+  await next.submit("publish")
+  assert.deepEqual(api.calls[0], api.calls[1])
+  next.edit(doc(2))
+  await next.submit("publish")
+  assert.notEqual(api.calls[1][2], api.calls[3][2])
 })
 
 test("stale revision keeps the working copy and prevents automatic overwrite", async () => {

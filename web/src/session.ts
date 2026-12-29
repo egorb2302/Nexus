@@ -21,6 +21,20 @@ export function asProblem(error: unknown): Problem {
     { code: "unavailable", message: "Cannot reach Nexus. Check the local API and retry" }
 }
 
+function checkIntegers(doc: Snapshot) {
+  for (const step of doc.graph.nodes) {
+    for (const [field, value] of Object.entries(step.config)) {
+      if (typeof value === "number" && (!Number.isSafeInteger(value) || value < 1)) {
+        throw new RequestFailure({
+          code: "unsupported_number",
+          message: step.id + "." + field + " must be an integer from 1 to " + Number.MAX_SAFE_INTEGER,
+          node_id: step.id,
+        })
+      }
+    }
+  }
+}
+
 export class DraftSession {
   readonly name: string
   private state: DraftState
@@ -30,11 +44,11 @@ export class DraftSession {
   private timer?: ReturnType<typeof setTimeout>
   private retry?: Change
   private inFlight?: Promise<boolean>
-  private publicationKey = crypto.randomUUID()
   private listeners = new Set<() => void>()
   private transport: Transport
 
   constructor(name: string, initial: Snapshot | Draft, transport: Transport = api) {
+    checkIntegers(initial)
     this.name = name
     this.transport = transport
     const doc = { graph: initial.graph, layout: initial.layout }
@@ -64,6 +78,7 @@ export class DraftSession {
 
   edit(doc: Snapshot) {
     if (this.state.pending || this.state.doc === doc) return
+    checkIntegers(doc)
     this.past = [...this.past.slice(-79), this.state.doc]
     this.future = []
     this.change(doc)
@@ -90,7 +105,6 @@ export class DraftSession {
         )
         this.retry = undefined
         this.saved = change.doc
-        this.publicationKey = crypto.randomUUID()
         this.update({ identity: { id, revision, name } })
       } catch (error) {
         const problem = asProblem(error)
@@ -127,7 +141,8 @@ export class DraftSession {
         const check = await this.transport.validate(identity)
         this.update({ result: { kind: "valid", text: "Valid · Revision " + check.revision } })
       } else {
-        const receipt = await this.transport.publish(identity, this.publicationKey)
+        const key = "editor.publish." + identity.id + "." + identity.revision
+        const receipt = await this.transport.publish(identity, key)
         this.update({ result: { kind: "published", text: "Published version " + receipt.number } })
       }
     } catch (error) {

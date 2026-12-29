@@ -45,6 +45,8 @@ export function removeStep(doc: Snapshot, id: string): Snapshot {
 }
 
 export function linkIssue(graph: Graph, link: Link, catalog: Catalog): string | undefined {
+  const endpoint = /^[a-zA-Z][\w-]{0,63}\.[a-zA-Z][\w-]{0,63}$/u
+  if (!endpoint.test(link.from) || !endpoint.test(link.to)) return "Use a node ID and a port name"
   const [from, output] = link.from.split(".")
   const [to, input] = link.to.split(".")
   const source = graph.nodes.find(n => n.id === from)
