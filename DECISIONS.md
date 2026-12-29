@@ -98,10 +98,18 @@ The database clock governs four-second leases, extended each second up to the de
 
 The synthetic owner retains outbox rows, attempts and demo_inbox in the same disposable PostgreSQL volume as the run. The Inbox row is unique per workspace, run and node. It commits with the step and event. This guarantee does not cover external effects. Stop all writers before a downgrade. Refuse removal of N05 once a background run exists. Only the N04 schema and clean databases are upgrade sources. The intermediate N05 candidate used disposable databases only.
 
-## N06 · Selected local sources
+## N06 · verified · learning pending
+
+Code `2adacc1` · [review and evidence](learning/N06/review.md) · [learning handout](learning/N06/index.md). N06-F1 and N06-F2 independently confirmed fixed.
 
 > Реализация. Добавить выбранные MD и календарь, ревизии, разрешённые корни, нормализацию и статус свежести.
 >
 > Приёмка. Отклонить выбор недоступного файла. Пустой и упавший календарь различаются. Отзыв подключения закрывает доступ.
 
 Use explicit operator aliases on a dedicated read-only mount. No directory discovery. Normalize selected Markdown, JSON and a strict UTC event subset of ICS. Scope grants and revisions by workspace. Connect v2 readers without changing published demo contracts. Pin source versions at run creation, enforce revocation for queued work, in-flight results and history, then verify on synthetic fixtures.
+
+The local owner grants a selected collection of up to sixteen Markdown files or one calendar, up to 256 KiB per file. New v2 source readers use opaque connection IDs. Version 1 keeps the frozen demo contracts. Markdown specifies explicit status and timestamp. Use its first body line as the task title pending N07. No private inputs or real models. Compare normalized collections, increment their revision on change and pin the version per reader. An explicit refresh or run creation reads the selection. Freshness expires after 24 hours. Filter meetings by UTC day. Unsupported recurrence fails the import.
+
+Only the Linux API reads the mounted directory. The worker shares its allowlist and uses persisted revisions. Coordinate API and worker restarts after catalog changes. A disabled selection blocks access until restored. Before replacing the root, revoke existing connections. A revoke or DELETE is permanent for the grant. It cancels outstanding runs and clears affected outputs, Inbox items and source revision payloads in the same transaction. Input snapshots retain IDs, timestamps and revision numbers. Other connections, host files, technical records and backups remain. The local demo retains revision history until revocation or volume removal. Timed retention and backup policy remain necessary before private use.
+
+Upgrade from N05 or start fresh. The unreleased intermediate N06 candidate used disposable databases only. Its earlier revoke receipts lack the current access timestamp and are not an upgrade source. No remote or deployment. N07 model profiles and budget controls are next.
