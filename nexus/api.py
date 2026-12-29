@@ -32,6 +32,7 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url="/api/v1/openapi.json",
+    responses={500: {"model": Problem, "description": "Internal server error"}},
 )
 catalog_data = catalog()
 identifier = TypeAdapter(Identifier)
@@ -58,6 +59,8 @@ async def graph_error(request: Request, error: InvalidGraph) -> JSONResponse:
 @app.exception_handler(RequestValidationError)
 async def body_error(request: Request, error: RequestValidationError) -> JSONResponse:
     first = error.errors()[0]
+    if first["type"] == "json_invalid":
+        return problem(422, InvalidGraph("invalid_graph", "Malformed JSON", path="body"))
     loc = first["loc"][1:]
     allowed = {"schemaVersion", "nodes", "edges", "from", "to", "id", "type", "version", "config"}
     path = ".".join(str(key) for key in loc if isinstance(key, int) or key in allowed)
@@ -71,7 +74,6 @@ async def body_error(request: Request, error: RequestValidationError) -> JSONRes
     message = {
         "missing": "Required field is missing",
         "extra_forbidden": "Unexpected field",
-        "json_invalid": "Malformed JSON",
         "too_long": "Workflow exceeds the size limit",
         "string_pattern_mismatch": "Invalid identifier or port address",
     }.get(first["type"], "Expected a schemaVersion 1 workflow")
@@ -89,6 +91,8 @@ async def body_error(request: Request, error: RequestValidationError) -> JSONRes
 
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, error: HTTPException) -> JSONResponse:
+    if error.status_code == 400:
+        return problem(400, InvalidGraph("invalid_body", "Cannot decode JSON body", path="body"))
     response = problem(error.status_code, InvalidGraph("http_error", "Request not supported"))
     if error.headers:
         response.headers.update(error.headers)
@@ -115,6 +119,12 @@ def node_types() -> Catalog:
     return catalog_data
 
 
-@app.post("/api/v1/workflows/validate", responses={422: {"model": Problem}})
+@app.post(
+    "/api/v1/workflows/validate",
+    responses={
+        400: {"model": Problem, "description": "Unreadable JSON body"},
+        422: {"model": Problem, "description": "Invalid JSON syntax or workflow"},
+    },
+)
 def validate(graph: Graph) -> Validated:
     return Validated(valid=True, order=validate_graph(graph))

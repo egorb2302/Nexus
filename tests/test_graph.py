@@ -24,11 +24,15 @@ def example(name: str = "brief") -> Document:
 
 
 def request(
-    method: str = "POST", path: str = VALIDATE, data: Document | None = None
+    method: str = "POST", path: str = VALIDATE, data: Document | bytes | None = None
 ) -> httpx.Response:
     async def call() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://local") as client:
+            if isinstance(data, bytes):
+                return await client.request(
+                    method, path, content=data, headers={"content-type": "application/json"}
+                )
             return await client.request(method, path, json=data)
 
     return asyncio.run(call())
@@ -193,13 +197,28 @@ def test_discovery() -> None:
 
 def test_openapi_and_health() -> None:
     schema = request("GET", "/api/v1/openapi.json").json()
-    error = schema["paths"][VALIDATE]["post"]["responses"]["422"]
-    assert error["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/Problem"
+    for status_code in ("400", "422", "500"):
+        error = schema["paths"][VALIDATE]["post"]["responses"][status_code]
+        ref = error["content"]["application/json"]["schema"]["$ref"]
+        assert ref == "#/components/schemas/Problem"
     assert request("GET", "/api/v1/health/ready").json() == {"ready": True}
     assert request("GET", "/api/v1/health/live").json() == {"live": True}
     for path, status in [("/api/v1/missing", 404), (VALIDATE, 405)]:
         result = request("GET", path)
         assert result.status_code == status and result.json()["code"] == "http_error"
+
+
+@pytest.mark.parametrize(
+    ("raw", "status", "code"),
+    [(b"\xff", 400, "invalid_body"), (b"{", 422, "invalid_graph")],
+)
+def test_invalid_json_body(raw: bytes, status: int, code: str) -> None:
+    response = request(data=raw)
+    assert response.status_code == status
+    body = response.json()
+    assert body["code"] == code
+    assert body["path"] == "body" and "JSON" in body["message"]
+    assert not body["retryable"] and body["request_id"]
 
 
 def test_control_schema_version() -> None:
