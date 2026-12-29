@@ -61,7 +61,7 @@ def active_notes(snapshot: Document) -> list[Document]:
     return list(snapshot["notes"])
 
 
-def extract(notes: list[Document], limit: int) -> list[Document]:
+def extract(notes: list[Document], limit: int, *, connected: bool = False) -> list[Document]:
     model = RecordedModel()
     tasks = []
     for note in unique(notes):
@@ -69,7 +69,9 @@ def extract(notes: list[Document], limit: int) -> list[Document]:
             continue
         tasks.append(
             {
-                "title": model.title(note["text"]),
+                "title": note["text"].splitlines()[0].lstrip("# ").strip() or note["text"]
+                if connected
+                else model.title(note["text"]),
                 "status": note["status"],
                 "waiting_since": note["waiting_since"],
                 "source_ref": note["source_ref"],
@@ -96,7 +98,11 @@ def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tup
                 raise ValueError("calendar_unavailable")
             return "events", snapshot["meetings"]
         case "extract_tasks":
-            return "tasks", extract(inputs["notes"], config["maxItems"])
+            return "tasks", extract(
+                inputs["notes"],
+                config["maxItems"],
+                connected=snapshot.get("dataset") == "connected",
+            )
         case "filter_waiting":
             return "tasks", [
                 task

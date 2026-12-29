@@ -86,6 +86,10 @@ class ReadCalendarConfig(Contract):
     sourceRef: Literal["demo-calendar"]
 
 
+class ConnectedConfig(Contract):
+    sourceRef: str = Field(pattern=r"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
+
+
 class ExtractConfig(Contract):
     maxItems: Positive
 

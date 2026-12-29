@@ -17,13 +17,13 @@ from .revisions import (
     Publish,
     SaveDraft,
     StartRun,
-    capture,
     contracts_for,
     differences,
     digest,
     draft_data,
     execution_digest,
 )
+from .sources import Sources
 from .validation import InvalidGraph, validate_graph
 
 
@@ -131,6 +131,7 @@ class Store:
         draft = self.draft(workflow_id, body.expected_revision)
         graph = Graph.model_validate(draft["graph"])
         validate_graph(graph)
+        Sources(self).validate(graph)
         contracts = contracts_for(graph, catalog)
         return self.one(
             """INSERT INTO versions(workspace_id, id, workflow_id, number, draft_revision,
@@ -174,8 +175,9 @@ class Store:
     def start(self, version_id: UUID, body: StartRun) -> Document:
         if body.dispatch == "background" and os.getenv("NEXUS_QUEUE") != "1":
             raise StorageError(503, "queue_disabled", "Start Nexus with compose.queue.yaml")
-        self.version(version_id)
-        snapshot = capture(body.input_refs[0])
+        version = self.version(version_id)
+        sources = Sources(self)
+        snapshot = sources.snapshot(Graph.model_validate(version["graph"]), body)
         result = self.one(
             """INSERT INTO run_inputs(workspace_id, run_id, workflow_version_id, mode,
                                       input_refs, snapshot, digest)
@@ -197,6 +199,7 @@ class Store:
             )
         )
         self.event(result["run_id"], "queued")
+        sources.link(result["run_id"], snapshot)
         if body.dispatch == "background":
             self.enqueue(result["run_id"], 1, 10)
         return result
@@ -240,6 +243,7 @@ class Store:
         )
 
     def run(self, run_id: UUID) -> Document:
+        Sources(self).authorize_run(run_id)
         return self.one(
             """SELECT r.run_id, r.workflow_version_id, r.mode, r.input_refs, r.snapshot,
                       r.digest AS input_digest, r.created_at, v.number, v.digest,

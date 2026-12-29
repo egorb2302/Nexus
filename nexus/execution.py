@@ -8,6 +8,7 @@ from .database import StorageError
 from .engine import Outcome, Plan, Step, Work, prepare_step, run_status
 from .registry import Catalog
 from .revisions import Document, contracts_for, digest, execution_digest
+from .sources import Sources
 from .storage import Store
 from .validation import InvalidGraph
 
@@ -69,6 +70,7 @@ class Execution:
 
     def steps(self) -> list[Document]:
         self.state()
+        Sources(self.store).authorize_run(self.run_id)
         rows = self.store.conn.execute(
             text("""SELECT ordinal, node_id, status, input_digest, port, output, warnings,
                            error_code, created_at
@@ -90,6 +92,7 @@ class Execution:
 
     def inbox(self) -> list[Document]:
         self.state()
+        Sources(self.store).authorize_run(self.run_id)
         rows = self.store.conn.execute(
             text("""SELECT node_id, item_id, brief, created_at FROM demo_inbox
                     WHERE workspace_id=:space AND run_id=:run ORDER BY created_at, node_id"""),
@@ -155,7 +158,10 @@ class Execution:
             )
             for row in self.steps()
         }
-        return prepare_step(plan, completed, run)
+        work = prepare_step(plan, completed, run)
+        node = plan.nodes[work.node_id]
+        run["snapshot"] = Sources(self.store).materialize(run["snapshot"], node.id, node.type[5:])
+        return work
 
     def complete(self, work: Work, outcome: Outcome) -> Document:
         self.save_step(Step(work.node_id, work.input_digest, outcome), len(work.previous) + 1)

@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from .contracts import MAX_NODES, Contract, Graph, Identifier
 from .database import StorageError, check_database, database, unavailable
 from .execution import Execution
+from .local_files import SourceFault, allowed, kind
 from .registry import Catalog, catalog
 from .responses import (
     AttemptRecord,
@@ -24,11 +25,21 @@ from .responses import (
     Publication,
     Run,
     RunReceipt,
+    SourceInfo,
     StepRecord,
     Version,
     Workflow,
 )
-from .revisions import Command, CreateWorkflow, Document, Publish, SaveDraft, StartRun
+from .revisions import (
+    Command,
+    ConnectSource,
+    CreateWorkflow,
+    Document,
+    Publish,
+    SaveDraft,
+    StartRun,
+)
+from .sources import Sources
 from .storage import Store
 from .validation import InvalidGraph, validate_graph
 
@@ -81,6 +92,11 @@ async def graph_error(request: Request, error: InvalidGraph) -> JSONResponse:
 @app.exception_handler(StorageError)
 async def storage_error(request: Request, error: StorageError) -> JSONResponse:
     return problem(error.status, InvalidGraph(error.code, str(error)))
+
+
+@app.exception_handler(SourceFault)
+async def source_error(request: Request, error: SourceFault) -> JSONResponse:
+    return problem(422, InvalidGraph(str(error), "Cannot use the selected source"))
 
 
 @app.exception_handler(RequestValidationError)
@@ -214,6 +230,56 @@ router = APIRouter(
 )
 
 
+@router.get("/source-options")
+def options(store: Storage) -> list[Document]:
+    return [{"id": key, "kind": kind(path)} for key, path in sorted(allowed().items())]
+
+
+@router.get("/sources", response_model=list[SourceInfo])
+def sources(store: Storage) -> list[Document]:
+    return Sources(store).summaries()
+
+
+@router.post("/sources", status_code=201, response_model=SourceInfo)
+def connect(body: ConnectSource, store: Storage) -> Document:
+    return store.once(
+        "source",
+        body,
+        lambda: SourceInfo.model_validate(Sources(store).connect(body)).model_dump(mode="json"),
+    )
+
+
+@router.get("/sources/{source_id}", response_model=SourceInfo)
+def source_info(source_id: UUID, store: Storage) -> Document:
+    return Sources(store).info(source_id)
+
+
+@router.get("/sources/{source_id}/items")
+def source_items(source_id: UUID, store: Storage) -> list[Document]:
+    return Sources(store).items(source_id)
+
+
+@router.post("/sources/{source_id}/refresh", response_model=SourceInfo)
+def refresh(source_id: UUID, body: Command, store: Storage) -> Document:
+    return store.once(
+        f"refresh:{source_id}",
+        body,
+        lambda: SourceInfo.model_validate(Sources(store).refresh(source_id)).model_dump(
+            mode="json"
+        ),
+    )
+
+
+@router.post("/sources/{source_id}/revoke", response_model=SourceInfo)
+def revoke(source_id: UUID, body: Command, store: Storage) -> Document:
+    return store.once(f"revoke:{source_id}", body, lambda: Sources(store).revoke(source_id))
+
+
+@router.delete("/sources/{source_id}", response_model=SourceInfo)
+def remove_source(source_id: UUID, store: Storage) -> Document:
+    return Sources(store).revoke(source_id)
+
+
 @router.get("/workflows", response_model=list[Workflow])
 def list_workflows(store: Storage) -> list[Document]:
     return store.workflows()
@@ -237,7 +303,9 @@ def update_draft(workflow_id: UUID, body: SaveDraft, store: Storage) -> Document
 @router.post("/workflows/{workflow_id}/validate")
 def validate_draft(workflow_id: UUID, store: Storage) -> Document:
     draft = store.draft(workflow_id)
-    order = validate_graph(Graph.model_validate(draft["graph"]))
+    graph = Graph.model_validate(draft["graph"])
+    order = validate_graph(graph)
+    Sources(store).validate(graph)
     return {"valid": True, "revision": draft["revision"], "order": order}
 
 

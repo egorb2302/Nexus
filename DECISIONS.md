@@ -97,3 +97,11 @@ Enable the queue via compose.queue.yaml. Without that configuration, reject new 
 The database clock governs four-second leases, extended each second up to the deadline. The worker also enforces a ten-second local or sixty-second model task limit. A missing worker can lose its claim even on a pure step. Reclaim unfinished work at most twice. For transient handler failures, use the published retry policy, zero for pure steps and two for other steps. Recorded source failures follow graph policy. Every model step uses local fixtures. There are zero billable requests.
 
 The synthetic owner retains outbox rows, attempts and demo_inbox in the same disposable PostgreSQL volume as the run. The Inbox row is unique per workspace, run and node. It commits with the step and event. This guarantee does not cover external effects. Stop all writers before a downgrade. Refuse removal of N05 once a background run exists. Only the N04 schema and clean databases are upgrade sources. The intermediate N05 candidate used disposable databases only.
+
+## N06 · Selected local sources
+
+> Реализация. Добавить выбранные MD и календарь, ревизии, разрешённые корни, нормализацию и статус свежести.
+>
+> Приёмка. Отклонить выбор недоступного файла. Пустой и упавший календарь различаются. Отзыв подключения закрывает доступ.
+
+Use explicit operator aliases on a dedicated read-only mount. No directory discovery. Normalize selected Markdown, JSON and a strict UTC event subset of ICS. Scope grants and revisions by workspace. Connect v2 readers without changing published demo contracts. Pin source versions at run creation, enforce revocation for queued work, in-flight results and history, then verify on synthetic fixtures.

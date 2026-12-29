@@ -45,6 +45,7 @@ def main() -> None:
                 raise SystemExit(f"Compose output differs at {at}")
             print(f"Matching local and Compose JSON at {at}")
         run(python, "scripts/restart.py")
+        run(python, "scripts/demo_sources.py")
 
 
 if __name__ == "__main__":

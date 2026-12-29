@@ -47,12 +47,22 @@ class DemoRef(Contract):
     )
 
 
+class ConnectedRef(Contract):
+    dataset: Literal["connected"]
+    day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+class ConnectSource(Command):
+    kind: Literal["notes", "calendar"]
+    files: list[Identifier] = Field(min_length=1, max_length=16)
+
+
 class StartRun(Command):
     dispatch: Literal["manual", "background"] = Field(
         default="manual", exclude_if=lambda value: value == "manual"
     )
     mode: Literal["dry_run"]
-    input_refs: list[DemoRef] = Field(min_length=1, max_length=1)
+    input_refs: list[DemoRef | ConnectedRef] = Field(min_length=1, max_length=1)
 
 
 def digest(value: Document) -> str:

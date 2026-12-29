@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      NEXUS_SOURCE_FILES: '{"review":"notes/review.md","team":"calendar.json","free":"empty.json","meeting":"meeting.ics"}'
+    volumes:
+      - type: bind
+        source: ./examples/sources
+        target: /sources
+        read_only: true
+        bind:
+          create_host_path: false

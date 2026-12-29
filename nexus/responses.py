@@ -3,7 +3,18 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel
 
 from .contracts import Graph
-from .revisions import DemoRef, Document, Position
+from .revisions import ConnectedRef, DemoRef, Document, Position
+
+
+class SourceInfo(BaseModel):
+    id: UUID
+    kind: str
+    revision: int
+    freshness: str
+    checked_at: AwareDatetime
+    last_success_at: AwareDatetime | None
+    error_code: str | None
+    revoked_at: AwareDatetime | None
 
 
 class WorkflowInfo(BaseModel):
@@ -61,7 +72,7 @@ class RunReceipt(BaseModel):
 
 class Run(RunReceipt):
     dispatch: str
-    input_refs: list[DemoRef]
+    input_refs: list[DemoRef | ConnectedRef]
     snapshot: Document
     number: int
     digest: str
