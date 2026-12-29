@@ -9,15 +9,38 @@ export class RequestFailure extends Error {
   }
 }
 
+const integerFields = new Set(["hours", "maxItems", "limit", "count"])
+
+export function decode(text: string) {
+  return JSON.parse(text, (key: string, value: unknown, context?: { source?: string }) => {
+    if (!integerFields.has(key) || typeof value !== "number" || Number.isSafeInteger(value)) return value
+    if (!context?.source || !/^\d+$/.test(context.source)) {
+      throw new RequestFailure({ code: "unsupported_number", message: "Cannot read this number exactly" })
+    }
+    return BigInt(context.source)
+  })
+}
+
+export function encode(value: object) {
+  return JSON.stringify(value, (_, item: unknown) => {
+    if (typeof item !== "bigint") return item
+    const raw = (JSON as JSON & { rawJSON?: (text: string) => unknown }).rawJSON
+    if (!raw) {
+      throw new RequestFailure({ code: "unsupported_number", message: "Cannot save this number exactly" })
+    }
+    return raw(item.toString())
+  })
+}
+
 async function request<T>(path: string, method = "GET", data?: object): Promise<T> {
   const response = await fetch("/api/v1/" + path, {
     method,
     cache: "no-store",
     signal: AbortSignal.timeout(15000),
     headers: data ? { "Content-Type": "application/json" } : undefined,
-    body: data ? JSON.stringify(data) : undefined,
+    body: data ? encode(data) : undefined,
   })
-  const value = await response.json()
+  const value = decode(await response.text())
   if (!response.ok) throw new RequestFailure(value)
   return value
 }

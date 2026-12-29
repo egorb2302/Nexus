@@ -3,7 +3,7 @@ export type Step = {
   id: string
   type: string
   version: number
-  config: Record<string, string | number>
+  config: Record<string, string | number | bigint>
 }
 export type Link = { from: string; to: string }
 export type Graph = { schemaVersion: number; nodes: Step[]; edges: Link[] }

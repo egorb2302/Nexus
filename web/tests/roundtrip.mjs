@@ -69,3 +69,21 @@ assert.deepEqual(version.graph, updated.graph)
 assert.deepEqual(version.layout, updated.layout)
 assert.equal(version.draft_revision, reopened.revision)
 console.log("Restored and published", id, reopened.revision, item.published_id)
+const exact = 9007199254740993n
+const precise = new DraftSession(item.name, reopened)
+precise.edit({
+  ...updated,
+  graph: {
+    ...updated.graph,
+    nodes: updated.graph.nodes.map(n => n.id === "waiting" ? { ...n, config: { hours: exact } } : n),
+  },
+})
+assert.ok(await precise.flush())
+const moved = new DraftSession(item.name, await api.draft(id))
+moved.edit({ ...moved.read().doc, layout: example.layout })
+assert.ok(await moved.flush())
+const restored = await api.draft(id)
+assert.equal(restored.graph.nodes.find(n => n.id === "waiting").config.hours, exact)
+moved.edit(updated)
+assert.ok(await moved.flush())
+assert.deepEqual((await api.draft(id)).graph, updated.graph)

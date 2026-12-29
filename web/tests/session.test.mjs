@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
-import { RequestFailure } from "../src/api.ts"
+import { decode, encode, RequestFailure } from "../src/api.ts"
 import { linkIssue } from "../src/graph.ts"
 import { DraftSession } from "../src/session.ts"
 
@@ -28,6 +28,17 @@ function server() {
     },
   }
 }
+
+test("exact integer tokens survive JSON decoding, a layout edit and encoding", async () => {
+  const api = server()
+  const saved = { ...doc(1), id: "a", revision: 1, name: "A" }
+  const json = '{"hours":9007199254740993}'
+  saved.graph.nodes[0].config = decode(json)
+  const session = new DraftSession("A", saved, api)
+  session.edit({ ...session.read().doc, layout: doc(2).layout })
+  assert.ok(await session.flush())
+  assert.equal(encode(session.read().doc.graph.nodes[0].config), json)
+})
 
 test("refuse an unsafe config before it can enter history or a save", async () => {
   const api = server()

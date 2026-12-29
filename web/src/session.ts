@@ -31,6 +31,9 @@ function checkIntegers(doc: Snapshot) {
           node_id: step.id,
         })
       }
+      if (typeof value === "bigint" && value < 1n) {
+        throw new RequestFailure({ code: "unsupported_number", message: field + " must be positive" })
+      }
     }
   }
 }
