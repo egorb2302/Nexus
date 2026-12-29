@@ -37,6 +37,7 @@ def prepare(
     unavailable: str | None = None,
     day: str = "2026-01-06",
     disable_tasks: bool = False,
+    dispatch: str = "manual",
 ) -> str:
     graph = json.loads(Path(f"examples/{name}.json").read_text(encoding="utf-8"))
     if disable_tasks:
@@ -58,7 +59,7 @@ def prepare(
         ref["unavailable"] = unavailable
     run = request(
         f"versions/{version['id']}/runs",
-        dict(idempotency_key="start", input_refs=[ref], mode="dry_run"),
+        dict(idempotency_key="start", input_refs=[ref], mode="dry_run", dispatch=dispatch),
         202,
     ).json()
     return f"runs/{run['run_id']}"

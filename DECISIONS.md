@@ -81,3 +81,11 @@ Use the immutable N03 run as input. Execute manually in a stable topological ord
 The demo operator starts execution explicitly. Commands lock the scoped run and commit each step together with its event. Subsequent requests read prior outcomes. An inactive port is distinct from an empty list. A strict merge with one missing mandatory branch blocks. An active-path join processes left then right and removes exact duplicates. The simulation always uses 09:00 UTC on the selected day. The JSON event cursor is for manual inspection. SSE belongs to N11.
 
 The demo owner owns step_runs and run_events. Both are scoped to one workspace and retained with its disposable synthetic volume. Removing the volume removes both. The N04 downgrade is offline only. Stop all writers before the compatibility check. Adopt private-data retention, access and deletion rules before connecting real sources.
+
+## N05 · Background dry runs
+
+> Реализация. Celery, Redis, lease, heartbeat, транзакционный outbox, сохранение результата шага и продолжение.
+>
+> Приёмка. Перезапуск между переходами не создаёт дубликат Inbox. Повторный запуск с тем же ключом возвращает прежний run.
+
+Keep manual mode as the default. Opt into background delivery per run. PostgreSQL owns progress, the outbox and the lease on each attempt. Redis delivers opaque IDs to Celery. Use a separate synthetic Inbox for the restart experiment. Exercise rollback, competing claims, expiration and restart, then compare the original command receipt.

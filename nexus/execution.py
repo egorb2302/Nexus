@@ -5,13 +5,13 @@ from sqlalchemy import text
 
 from .contracts import Graph
 from .database import StorageError
-from .engine import Outcome, Plan, Step, next_step, run_status
+from .engine import Outcome, Plan, Step, Work, prepare_step, run_status
 from .registry import Catalog
 from .revisions import Document, contracts_for, digest, execution_digest
 from .storage import Store
 from .validation import InvalidGraph
 
-ACTIVE = {"queued", "running"}
+ACTIVE = {"queued", "running", "retry_wait"}
 
 
 class Execution:
@@ -42,7 +42,20 @@ class Execution:
             return current
         if current["status"] not in ACTIVE:
             raise StorageError(409, "run_finished", "The run has already finished")
+        self.store.conn.execute(
+            text("""UPDATE attempts SET status='cancelled', finished_at=clock_timestamp()
+                    WHERE workspace_id=:space AND run_id=:run AND status='active'"""),
+            self.params,
+        )
+        self.close_delivery()
         return self.transition("cancelled")
+
+    def close_delivery(self) -> None:
+        self.store.conn.execute(
+            text("""UPDATE outbox SET closed_at=clock_timestamp()
+                    WHERE workspace_id=:space AND run_id=:run AND closed_at IS NULL"""),
+            self.params,
+        )
 
     def events(self, after: int) -> list[Document]:
         self.state()
@@ -60,6 +73,26 @@ class Execution:
             text("""SELECT ordinal, node_id, status, input_digest, port, output, warnings,
                            error_code, created_at
                     FROM step_runs WHERE workspace_id=:space AND run_id=:run ORDER BY ordinal"""),
+            self.params,
+        )
+        return [dict(row) for row in rows.mappings()]
+
+    def attempts(self) -> list[Document]:
+        self.state()
+        rows = self.store.conn.execute(
+            text("""SELECT ordinal, number, node_id, input_digest, status, error_code,
+                           started_at, heartbeat_at, lease_until, deadline_at, finished_at
+                    FROM attempts WHERE workspace_id=:space AND run_id=:run
+                    ORDER BY ordinal, number"""),
+            self.params,
+        )
+        return [dict(row) for row in rows.mappings()]
+
+    def inbox(self) -> list[Document]:
+        self.state()
+        rows = self.store.conn.execute(
+            text("""SELECT node_id, item_id, brief, created_at FROM demo_inbox
+                    WHERE workspace_id=:space AND run_id=:run ORDER BY created_at, node_id"""),
             self.params,
         )
         return [dict(row) for row in rows.mappings()]
@@ -92,32 +125,44 @@ class Execution:
         if current["status"] not in ACTIVE:
             return current
         run = self.store.run(self.run_id)
-        if current["status"] == "queued":
-            current = self.transition("running")
+        if run["dispatch"] != "manual":
+            raise StorageError(409, "background_run", "A worker owns this run")
+        work = self.prepare(run, catalog)
+        if work is None:
+            return self.state()
+        return self.complete(work, work.evaluate())
+
+    def prepare(self, run: Document, catalog: Catalog) -> Work | None:
+        if run["status"] != "running":
+            self.transition("running")
         try:
             graph = Graph.model_validate(run["graph"])
             plan = Plan.build(graph)
         except ValueError, InvalidGraph:
-            return self.transition("failed", "invalid_snapshot_graph")
+            self.transition("failed", "invalid_snapshot_graph")
+            return None
         if (
             run["mode"] != "dry_run"
             or contracts_for(graph, catalog) != run["contracts"]
             or execution_digest(run["graph"], run["contracts"]) != run["digest"]
             or digest(run["snapshot"]) != run["input_digest"]
         ):
-            return self.transition("failed", "snapshot_mismatch")
+            self.transition("failed", "snapshot_mismatch")
+            return None
         completed = {
             row["node_id"]: Outcome(
                 row["status"], row["port"], row["output"], row["error_code"], tuple(row["warnings"])
             )
             for row in self.steps()
         }
-        step = next_step(plan, completed, run)
-        self.save_step(step, len(completed) + 1)
-        completed[step.node_id] = step.result
-        status = run_status(plan, completed)
+        return prepare_step(plan, completed, run)
+
+    def complete(self, work: Work, outcome: Outcome) -> Document:
+        self.save_step(Step(work.node_id, work.input_digest, outcome), len(work.previous) + 1)
+        completed = {**work.previous, work.node_id: outcome}
+        status = run_status(work.plan, completed)
         if status == "running":
-            return current
+            return self.state()
         warnings = tuple(w for result in completed.values() for w in result.warnings)
         error = next(
             (

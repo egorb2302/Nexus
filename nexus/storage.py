@@ -187,13 +187,23 @@ class Store:
         )
         result.update(
             self.one(
-                """INSERT INTO runs(workspace_id, run_id) VALUES (:space, :id)
+                """INSERT INTO runs(workspace_id, run_id, dispatch) VALUES (:space, :id, :dispatch)
                    RETURNING status""",
                 id=result["run_id"],
+                dispatch=body.dispatch,
             )
         )
         self.event(result["run_id"], "queued")
+        if body.dispatch == "background":
+            self.enqueue(result["run_id"], 1)
         return result
+
+    def enqueue(self, run_id: UUID, ordinal: int) -> None:
+        self.conn.execute(
+            text("""INSERT INTO outbox(workspace_id, run_id, ordinal, id)
+                    VALUES (:space, :run, :ordinal, :id)"""),
+            {"space": self.workspace, "run": run_id, "ordinal": ordinal, "id": uuid4()},
+        )
 
     def event(
         self,
@@ -224,7 +234,8 @@ class Store:
         return self.one(
             """SELECT r.run_id, r.workflow_version_id, r.mode, r.input_refs, r.snapshot,
                       r.digest AS input_digest, r.created_at, v.number, v.digest,
-                      v.graph, v.contracts, s.status, last_event.error_code, last_event.warnings
+                      v.graph, v.contracts, s.status, s.dispatch,
+                      last_event.error_code, last_event.warnings
                FROM run_inputs r JOIN runs s USING (workspace_id, run_id)
                JOIN versions v ON v.workspace_id=r.workspace_id
                  AND v.id=r.workflow_version_id

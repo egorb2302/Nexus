@@ -173,9 +173,26 @@ def evaluate(
     )
 
 
-def next_step(plan: Plan, previous: dict[str, Outcome], run: Document) -> Step:
+@dataclass(frozen=True)
+class Work:
+    plan: Plan
+    previous: dict[str, Outcome]
+    run: Document
+    node_id: str
+    input_digest: str
+
+    def evaluate(self) -> Outcome:
+        return evaluate(
+            self.plan.nodes[self.node_id],
+            self.plan.incoming[self.node_id],
+            self.previous,
+            self.run["snapshot"],
+            str(self.run["run_id"]),
+        )
+
+
+def prepare_step(plan: Plan, previous: dict[str, Outcome], run: Document) -> Work:
     node_id = next(name for name in plan.order if name not in previous)
-    node = plan.nodes[node_id]
     sources = plan.incoming[node_id]
     fingerprint = digest(
         {
@@ -194,8 +211,12 @@ def next_step(plan: Plan, previous: dict[str, Outcome], run: Document) -> Step:
             },
         }
     )
-    result = evaluate(node, sources, previous, run["snapshot"], str(run["run_id"]))
-    return Step(node_id, fingerprint, result)
+    return Work(plan, previous, run, node_id, fingerprint)
+
+
+def next_step(plan: Plan, previous: dict[str, Outcome], run: Document) -> Step:
+    work = prepare_step(plan, previous, run)
+    return Step(work.node_id, work.input_digest, work.evaluate())
 
 
 def run_status(plan: Plan, outcomes: dict[str, Outcome]) -> str:

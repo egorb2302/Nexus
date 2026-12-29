@@ -48,6 +48,9 @@ class DemoRef(Contract):
 
 
 class StartRun(Command):
+    dispatch: Literal["manual", "background"] = Field(
+        default="manual", exclude_if=lambda value: value == "manual"
+    )
     mode: Literal["dry_run"]
     input_refs: list[DemoRef] = Field(min_length=1, max_length=1)
 

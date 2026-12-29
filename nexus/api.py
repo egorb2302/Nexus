@@ -15,9 +15,11 @@ from .database import StorageError, check_database, database, unavailable
 from .execution import Execution
 from .registry import Catalog, catalog
 from .responses import (
+    AttemptRecord,
     Comparison,
     Draft,
     EventRecord,
+    InboxRecord,
     Progress,
     Publication,
     Run,
@@ -312,6 +314,16 @@ def steps(run_id: UUID, store: Storage) -> list[Document]:
         row["output_ref"] = f"{run_id}/{row['node_id']}" if row["port"] else None
         row["usage"] = {"provider_calls": 0, "tokens": 0}
     return rows
+
+
+@router.get("/runs/{run_id}/attempts", response_model=list[AttemptRecord])
+def attempts(run_id: UUID, store: Storage) -> list[Document]:
+    return Execution(store, run_id).attempts()
+
+
+@router.get("/runs/{run_id}/inbox", response_model=list[InboxRecord])
+def inbox(run_id: UUID, store: Storage) -> list[Document]:
+    return Execution(store, run_id).inbox()
 
 
 app.include_router(router)

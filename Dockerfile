@@ -7,6 +7,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-build --no-cache
 
 FROM base AS api
+RUN groupadd --gid 10001 nexus && useradd --uid 10001 --gid nexus --no-create-home nexus
 COPY --from=dependencies /app/.venv .venv
 COPY alembic.ini ./
 COPY migrations/ migrations/

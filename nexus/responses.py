@@ -60,6 +60,7 @@ class RunReceipt(BaseModel):
 
 
 class Run(RunReceipt):
+    dispatch: str
     input_refs: list[DemoRef]
     snapshot: Document
     number: int
@@ -73,6 +74,27 @@ class Run(RunReceipt):
 class Progress(BaseModel):
     run_id: UUID
     status: str
+
+
+class AttemptRecord(BaseModel):
+    ordinal: int
+    number: int
+    node_id: str
+    input_digest: str
+    status: str
+    error_code: str | None
+    started_at: AwareDatetime
+    heartbeat_at: AwareDatetime
+    lease_until: AwareDatetime
+    deadline_at: AwareDatetime
+    finished_at: AwareDatetime | None
+
+
+class InboxRecord(BaseModel):
+    node_id: str
+    item_id: str
+    brief: Document
+    created_at: AwareDatetime
 
 
 class EventRecord(BaseModel):

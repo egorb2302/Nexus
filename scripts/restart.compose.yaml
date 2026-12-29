@@ -1,0 +1,9 @@
+services:
+  api:
+    ports: !override
+      - "127.0.0.1::3730"
+    image: nexus-restart-api
+  worker:
+    image: nexus-restart-api
+  dispatcher:
+    image: nexus-restart-api
