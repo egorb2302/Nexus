@@ -66,3 +66,34 @@ class Run(RunReceipt):
     digest: str
     graph: Graph
     contracts: Document
+    error_code: str | None
+    warnings: list[str]
+
+
+class Progress(BaseModel):
+    run_id: UUID
+    status: str
+
+
+class EventRecord(BaseModel):
+    sequence: int
+    kind: str
+    status: str
+    node_id: str | None
+    error_code: str | None
+    warnings: list[str]
+    created_at: AwareDatetime
+
+
+class StepRecord(BaseModel):
+    ordinal: int
+    node_id: str
+    status: str
+    input_digest: str
+    port: str | None
+    output_ref: str | None
+    output: object
+    warnings: list[str]
+    error_code: str | None
+    created_at: AwareDatetime
+    usage: dict[str, int]

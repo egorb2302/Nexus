@@ -98,6 +98,15 @@ class ComposeConfig(Contract):
     limit: Positive
 
 
+class ConditionConfig(Contract):
+    operator: Literal["at_least"]
+    count: Positive
+
+
+class PartialMergeConfig(Contract):
+    onCalendarError: Literal["partial"]
+
+
 class Node(Contract):
     id: Identifier
     type: Identifier

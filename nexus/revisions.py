@@ -42,6 +42,9 @@ class SaveDraft(Publish):
 class DemoRef(Contract):
     dataset: Literal["synthetic-2026-W02-v1"]
     day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    unavailable: Literal["notes", "calendar"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class StartRun(Command):
@@ -88,7 +91,11 @@ def capture(ref: DemoRef) -> Document:
         snapshot = synthetic_day(date.fromisoformat(ref.day))
     except ValueError:
         raise InvalidGraph("unavailable_input", "Day outside the demo week") from None
-    return {"dataset": WEEK_ID, "day": ref.day, **jsonable_encoder(snapshot)}
+    data = {"dataset": WEEK_ID, "day": ref.day, **jsonable_encoder(snapshot)}
+    if ref.unavailable:
+        data["unavailable"] = ref.unavailable
+        data.pop("meetings" if ref.unavailable == "calendar" else "notes")
+    return data
 
 
 def differences(left: Document, right: Document) -> Document:

@@ -3,18 +3,30 @@ from collections.abc import Iterator
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
-from .contracts import Contract, Graph, Identifier
+from .contracts import MAX_NODES, Contract, Graph, Identifier
 from .database import StorageError, check_database, database, unavailable
+from .execution import Execution
 from .registry import Catalog, catalog
-from .responses import Comparison, Draft, Publication, Run, RunReceipt, Version, Workflow
-from .revisions import CreateWorkflow, Document, Publish, SaveDraft, StartRun
+from .responses import (
+    Comparison,
+    Draft,
+    EventRecord,
+    Progress,
+    Publication,
+    Run,
+    RunReceipt,
+    StepRecord,
+    Version,
+    Workflow,
+)
+from .revisions import Command, CreateWorkflow, Document, Publish, SaveDraft, StartRun
 from .storage import Store
 from .validation import InvalidGraph, validate_graph
 
@@ -175,13 +187,17 @@ def validate(graph: Graph) -> Validated:
     return Validated(valid=True, order=validate_graph(graph))
 
 
-def transaction(request: Request) -> Iterator[Store]:
+def require_local(request: Request) -> None:
     host = request.headers.get("host", "").lower()
     origin = request.headers.get("origin")
     if not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", host) or (
         origin is not None and origin != f"http://{host}"
     ):
         raise StorageError(403, "local_only", "Use the local Nexus API origin")
+
+
+def transaction(request: Request) -> Iterator[Store]:
+    require_local(request)
     try:
         with database().begin() as connection:
             yield Store(connection)
@@ -253,6 +269,49 @@ def start_run(version_id: UUID, body: StartRun, store: Storage) -> Document:
 @router.get("/runs/{run_id}", response_model=Run)
 def read_run(run_id: UUID, store: Storage) -> Document:
     return store.run(run_id)
+
+
+@router.post("/runs/{run_id}/step", response_model=Progress)
+def step_run(run_id: UUID, body: Command, store: Storage) -> Document:
+    job = Execution(store, run_id)
+    return store.once(f"step:{run_id}", body, lambda: job.advance(catalog_data))
+
+
+@router.post("/runs/{run_id}/execute", response_model=Progress)
+def execute_run(run_id: UUID, body: Command, request: Request) -> Document:
+    require_local(request)
+    try:
+        for _ in range(MAX_NODES):
+            with database().begin() as connection:
+                store = Store(connection)
+                job = Execution(store, run_id)
+                state = job.advance(catalog_data)
+                if state["status"] != "running":
+                    return store.once(f"execute:{run_id}", body, job.state)
+    except OperationalError:
+        raise unavailable() from None
+    raise StorageError(409, "step_limit", "Graph exceeded its step limit")
+
+
+@router.post("/runs/{run_id}/cancel", response_model=Progress)
+def cancel_run(run_id: UUID, body: Command, store: Storage) -> Document:
+    return store.once(f"cancel:{run_id}", body, Execution(store, run_id).cancel)
+
+
+@router.get("/runs/{run_id}/events", response_model=list[EventRecord])
+def events(
+    run_id: UUID, store: Storage, after: Annotated[int, Query(ge=0, le=2147483647)] = 0
+) -> list[Document]:
+    return Execution(store, run_id).events(after)
+
+
+@router.get("/runs/{run_id}/steps", response_model=list[StepRecord])
+def steps(run_id: UUID, store: Storage) -> list[Document]:
+    rows = Execution(store, run_id).steps()
+    for row in rows:
+        row["output_ref"] = f"{run_id}/{row['node_id']}" if row["port"] else None
+        row["usage"] = {"provider_calls": 0, "tokens": 0}
+    return rows
 
 
 app.include_router(router)

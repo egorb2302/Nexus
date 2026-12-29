@@ -62,10 +62,29 @@ TYPES = (
         (Port("tasks", c.TaskList),),
     ),
     NodeType(
+        "condition",
+        c.ConditionConfig,
+        (Port("tasks", c.TaskList),),
+        (Port("yes", c.TaskList), Port("no", c.TaskList)),
+    ),
+    NodeType(
+        "join",
+        c.EmptyConfig,
+        (Port("left", c.TaskList), Port("right", c.TaskList)),
+        (Port("tasks", c.TaskList),),
+    ),
+    NodeType(
         "merge",
         c.EmptyConfig,
         (Port("tasks", c.TaskList), Port("events", c.EventList)),
         (Port("input", c.BriefInput),),
+    ),
+    NodeType(
+        "merge",
+        c.PartialMergeConfig,
+        (Port("tasks", c.TaskList), Port("events", c.EventList)),
+        (Port("input", c.BriefInput),),
+        version=2,
     ),
     NodeType(
         "deduplicate",

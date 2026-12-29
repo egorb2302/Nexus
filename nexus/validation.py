@@ -78,7 +78,8 @@ def check_structure(
     parents: dict[str, set[str]], links: dict[tuple[str, str], int], root: str
 ) -> list[str]:
     try:
-        order = list(TopologicalSorter(parents).static_order())
+        stable = {node: sorted(parents[node]) for node in sorted(parents)}
+        order = list(TopologicalSorter(stable).static_order())
     except CycleError as error:
         source, target = error.args[1][:2]
         raise InvalidGraph("cycle", "Cycle detected", target, links[source, target]) from None

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {"id":"start","type":"manual","version":1,"config":{"output":"NoteList"}},
+    {"id":"extract","type":"extract_tasks","version":1,"config":{"maxItems":20}},
+    {"id":"choose","type":"condition","version":1,"config":{"operator":"at_least","count":2}},
+    {"id":"many","type":"filter_waiting","version":1,"config":{"hours":48}},
+    {"id":"few","type":"filter_waiting","version":1,"config":{"hours":24}},
+    {"id":"combine","type":"join","version":1,"config":{}},
+    {"id":"brief","type":"compose_brief","version":1,"config":{"limit":5}},
+    {"id":"save","type":"inbox","version":1,"config":{}}
+  ],
+  "edges": [
+    {"from":"start.out","to":"extract.notes"},
+    {"from":"extract.tasks","to":"choose.tasks"},
+    {"from":"choose.yes","to":"many.tasks"},
+    {"from":"choose.no","to":"few.tasks"},
+    {"from":"many.tasks","to":"combine.left"},
+    {"from":"few.tasks","to":"combine.right"},
+    {"from":"combine.tasks","to":"brief.tasks"},
+    {"from":"brief.brief","to":"save.item"}
+  ]
+}

@@ -192,16 +192,47 @@ class Store:
                 id=result["run_id"],
             )
         )
+        self.event(result["run_id"], "queued")
         return result
+
+    def event(
+        self,
+        run_id: UUID,
+        status: str,
+        node: str | None = None,
+        error: str | None = None,
+        warnings: tuple[str, ...] = (),
+    ) -> None:
+        self.conn.execute(
+            text("""INSERT INTO run_events(workspace_id, run_id, sequence, kind, status,
+                                           node_id, error_code, warnings)
+                    SELECT :space, :run, COALESCE(max(sequence), 0)+1, :kind, :status,
+                           :node, :error, :warnings FROM run_events
+                    WHERE workspace_id=:space AND run_id=:run"""),
+            {
+                "space": self.workspace,
+                "run": run_id,
+                "kind": "step" if node else "run",
+                "status": status,
+                "node": node,
+                "error": error,
+                "warnings": Jsonb(warnings),
+            },
+        )
 
     def run(self, run_id: UUID) -> Document:
         return self.one(
             """SELECT r.run_id, r.workflow_version_id, r.mode, r.input_refs, r.snapshot,
                       r.digest AS input_digest, r.created_at, v.number, v.digest,
-                      v.graph, v.contracts, s.status
+                      v.graph, v.contracts, s.status, last_event.error_code, last_event.warnings
                FROM run_inputs r JOIN runs s USING (workspace_id, run_id)
                JOIN versions v ON v.workspace_id=r.workspace_id
                  AND v.id=r.workflow_version_id
+               JOIN LATERAL (
+                   SELECT error_code, warnings FROM run_events
+                   WHERE workspace_id=r.workspace_id AND run_id=r.run_id AND kind='run'
+                   ORDER BY sequence DESC LIMIT 1
+               ) last_event ON true
                WHERE r.workspace_id=:space AND r.run_id=:id""",
             id=run_id,
         )

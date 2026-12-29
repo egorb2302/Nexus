@@ -67,3 +67,11 @@ Code `9504e80` · [review and evidence](learning/N03/review.md) · [learning han
 - The Compose API uses a private Unix socket, with the PostgreSQL network disabled. Local trust and the bootstrap database role are limited to this demonstration. A future personal installation needs separate migration and application privileges and an authenticated owner before importing private data.
 - A draft can have incomplete wiring. Closed node configurations are enforced when saving. Publication revalidates the full graph under the workflow lock. The latest number identifies the current publication. Node and edge array order and layout are excluded from the execution digest. Frozen metadata includes used port schemas, versioned node contracts and the recorded model revision. Future handlers must retain the semantics of each released type/version.
 - API command keys are scoped to this owner workspace, operation and target. The successful response is committed atomically with the mutation. Identical retries return the original receipt, including its initial status. Read the current run separately. Immutable inputs and mutable run status have distinct rows.
+
+## N04 · building · learning pending
+
+> Реализовать топологический порядок, branch, skip, join, детерминированный merge, отмену и журнал.
+>
+> Проверить ромб, цикл, один выключенный порт, ошибку обязательной ветки и разрешённый partial.
+
+Use the immutable N03 run as input. Execute manually in a stable topological order with a transaction per local step. A separate step command makes cancellation boundaries reproducible. Keep merge@1 strict. Only merge@2 may explicitly accept an unavailable demo calendar. Join combines the selected task paths. N05 owns background delivery, leases and retries. No real Inbox or external effects in dry runs.
