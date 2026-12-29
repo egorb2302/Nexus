@@ -1,5 +1,6 @@
 import argparse
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -41,7 +42,8 @@ def exercise(client: httpx.Client, scenario: str, hours: int) -> None:
     expected = [k for k, wait in [("A", 49), ("B", 47)] if wait > hours]
     assert [t["source_ref"]["item_id"] for t in brief["tasks"]] == expected
     assert len(brief["events"]) == int(scenario != "calendar")
-    print(f"{client.base_url}{url}")
+    assert client.get("inbox?limit=1").raise_for_status().json()[0]["run_id"] == run
+    print(f"{scenario} | {client.base_url}{url}")
     print(f"{brief['as_of']} | Demo | {row['status']} | waiting > {hours} h")
     for item in [*brief["tasks"], *brief["events"]]:
         source = item["source_url"].removeprefix("/api/v1/")
@@ -56,13 +58,37 @@ def exercise(client: httpx.Client, scenario: str, hours: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", choices=["normal", "offline", "calendar"], default="normal")
+    scenarios = ["normal", "offline", "calendar"]
+    parser.add_argument("--scenario", choices=scenarios)
+    parser.add_argument("--inspect", action="store_true")
     parser.add_argument("--hours", type=int, default=48)
     args = parser.parse_args()
     if args.hours < 1:
         parser.error("--hours must be positive")
-    with httpx.Client(base_url="http://127.0.0.1:3730/api/v1/", trust_env=False, timeout=30) as c:
-        exercise(c, args.scenario, args.hours)
+    compose = [
+        "docker",
+        "compose",
+        "-p",
+        f"nexus-daily-{uuid4().hex[:12]}",
+        "-f",
+        "compose.yaml",
+        "-f",
+        "scripts/daily.compose.yaml",
+        "--profile",
+        "api",
+    ]
+    try:
+        subprocess.run([*compose, "up", "--build", "--wait", "api"], check=True, timeout=240)
+        address = subprocess.check_output([*compose, "port", "api", "3730"], text=True).strip()
+        assert address.startswith("127.0.0.1:")
+        with httpx.Client(base_url=f"http://{address}/api/v1/", trust_env=False, timeout=30) as c:
+            assert c.get("inbox").raise_for_status().json() == []
+            for scenario in [args.scenario] if args.scenario else scenarios:
+                exercise(c, scenario, args.hours)
+            if args.inspect:
+                input(f"Inspect {c.base_url}inbox then press Enter to remove this demo. ")
+    finally:
+        subprocess.run([*compose, "down", "-v", "--rmi", "local"], check=True, timeout=90)
 
 
 if __name__ == "__main__":

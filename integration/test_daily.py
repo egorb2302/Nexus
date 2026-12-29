@@ -3,8 +3,13 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from nexus.api import app
 from nexus.database import StorageError, database
@@ -14,7 +19,7 @@ from nexus.revisions import Document
 from nexus.storage import Store
 from nexus.worker import deliver
 
-from .test_execution import check_guard, command, prepare, request
+from .test_execution import command, prepare, request
 from .test_queue import pending
 from .test_sources import connect
 
@@ -93,7 +98,29 @@ def test_reference_tuesday(scenario: str) -> None:
     request(f"{item(path)}/events/-1", status=404)
     request(f"{item(path)}/notes/0", status=422)
     request("inbox?limit=101", status=422)
-    check_guard("0007", "Cannot remove daily brief support")
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "INSERT INTO run_inputs VALUES ('local')",
+        """INSERT INTO workflows VALUES ('{"nodes":[{"type":"read_notes","version":3}]}')""",
+        """INSERT INTO versions VALUES ('{"nodes":[{"type":"extract_tasks","version":2}]}')""",
+        """INSERT INTO versions VALUES ('{"nodes":[{"type":"compose_brief","version":2}]}')""",
+        """INSERT INTO source_revisions VALUES ('[{"due_at":"2026-01-06T09:00:00Z"}]')""",
+    ],
+)
+def test_each_downgrade_guard(fixture: str) -> None:
+    script = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("0007")
+    assert script is not None
+    with database().connect() as conn, Operations.context(MigrationContext.configure(conn)):
+        conn.exec_driver_sql("CREATE TEMP TABLE run_inputs(mode text)")
+        conn.exec_driver_sql("CREATE TEMP TABLE workflows(graph jsonb)")
+        conn.exec_driver_sql("CREATE TEMP TABLE versions(graph jsonb)")
+        conn.exec_driver_sql("CREATE TEMP TABLE source_revisions(items jsonb)")
+        conn.exec_driver_sql(fixture)
+        with pytest.raises(DBAPIError, match="Cannot remove daily brief support"):
+            script.module.downgrade()
 
 
 def test_delivery_once_and_workspace_scope(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -46,6 +46,7 @@ def main() -> None:
             print(f"Matching local and Compose JSON at {at}")
         run(python, "scripts/restart.py")
         run(python, "scripts/demo_sources.py")
+        run(python, "scripts/demo_daily.py")
 
 
 if __name__ == "__main__":
