@@ -120,7 +120,12 @@ class Execution:
             return current
         warnings = tuple(w for result in completed.values() for w in result.warnings)
         error = next(
-            (result.error_code for result in completed.values() if result.status == "failed"),
+            (
+                result.error_code
+                for cause in ("failed", "blocked")
+                for result in completed.values()
+                if result.status == cause
+            ),
             None,
         )
         return self.transition(status, error if status == "failed" else None, warnings)

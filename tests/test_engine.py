@@ -97,3 +97,11 @@ def test_no_arbitrary_condition() -> None:
     with pytest.raises(InvalidGraph) as error:
         Plan.build(Graph.model_validate(graph))
     assert error.value.code == "invalid_config"
+
+
+def test_distinct_tasks_get_the_extraction_budget() -> None:
+    graph = example("morning")
+    graph["nodes"][3]["config"]["maxItems"] = 2
+    graph["nodes"][4]["config"]["hours"] = 24
+    brief = execute(graph)["brief"].output
+    assert [task["source_ref"]["item_id"] for task in brief["tasks"]] == ["A", "B"]

@@ -51,8 +51,22 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("""
         DO $$ BEGIN
+            IF EXISTS (
+                SELECT FROM run_inputs r, jsonb_array_elements(r.input_refs) ref
+                WHERE ref ? 'unavailable'
+            ) THEN
+                RAISE EXCEPTION 'Incompatible demo inputs for N03';
+            END IF;
             IF EXISTS (SELECT FROM runs WHERE status <> 'queued') THEN
                 RAISE EXCEPTION 'Cannot remove execution history';
+            END IF;
+            IF EXISTS (
+                SELECT FROM (SELECT graph FROM workflows UNION ALL SELECT graph FROM versions) g,
+                            jsonb_array_elements(g.graph->'nodes') n
+                WHERE n->>'type' IN ('join', 'condition')
+                   OR (n->>'type' = 'merge' AND n->>'version' = '2')
+            ) THEN
+                RAISE EXCEPTION 'Incompatible workflow contracts for N03';
             END IF;
         END $$
     """)

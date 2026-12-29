@@ -64,7 +64,7 @@ def active_notes(snapshot: Document) -> list[Document]:
 def extract(notes: list[Document], limit: int) -> list[Document]:
     model = RecordedModel()
     tasks = []
-    for note in notes:
+    for note in unique(notes):
         if note["status"] == "done":
             continue
         tasks.append(

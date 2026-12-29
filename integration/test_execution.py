@@ -7,6 +7,9 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from alembic import command as migrations
+from alembic.config import Config
+from sqlalchemy.exc import DBAPIError
 
 from nexus.api import app
 from nexus.database import StorageError, database
@@ -33,8 +36,12 @@ def prepare(
     partial: bool = False,
     unavailable: str | None = None,
     day: str = "2026-01-06",
+    disable_tasks: bool = False,
 ) -> str:
     graph = json.loads(Path(f"examples/{name}.json").read_text(encoding="utf-8"))
+    if disable_tasks:
+        graph["nodes"][4].update(type="condition", config={"operator": "at_least", "count": 10})
+        graph["edges"][4]["from"] = "waiting.yes"
     if partial:
         merge = next(node for node in graph["nodes"] if node["type"] == "merge")
         merge.update(version=2, config={"onCalendarError": "partial"})
@@ -60,6 +67,24 @@ def prepare(
 def command(path: str, action: str, key: str = "key") -> str:
     result = request(f"{path}/{action}", {"idempotency_key": key}).json()
     return str(result["status"])
+
+
+def test_queued_fault_blocks_downgrade() -> None:
+    path = prepare(unavailable="calendar")
+    config = Config("alembic.ini")
+    try:
+        with pytest.raises(DBAPIError, match="Incompatible demo inputs"):
+            migrations.downgrade(config, "0002")
+    finally:
+        migrations.upgrade(config, "head")
+    assert request(path).json()["status"] == "queued"
+
+
+def test_blocked_terminal_cause() -> None:
+    path = prepare(disable_tasks=True)
+    assert command(path, "execute") == "failed"
+    assert request(path).json()["error_code"] == "required_input_skipped"
+    assert request(f"{path}/events").json()[-1]["error_code"] == "required_input_skipped"
 
 
 def test_reference_and_event_cursor() -> None:
