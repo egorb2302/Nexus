@@ -27,8 +27,14 @@ class Attempt:
         return int(contract["retry_policy"]["max_retries"])
 
 
-def reserve(store: Store) -> UUID | None:
-    result: UUID | None = store.conn.scalar(
+@dataclass(frozen=True)
+class Delivery:
+    id: UUID
+    timeout: int
+
+
+def reserve(store: Store) -> Delivery | None:
+    result = store.conn.execute(
         text("""WITH due AS (
                     SELECT id FROM outbox o
                     WHERE workspace_id=:space AND closed_at IS NULL
@@ -43,10 +49,10 @@ def reserve(store: Store) -> UUID | None:
                 )
                 UPDATE outbox SET next_send_at=clock_timestamp()+interval '3 seconds',
                                   deliveries=deliveries+1
-                FROM due WHERE outbox.id=due.id RETURNING outbox.id"""),
+                FROM due WHERE outbox.id=due.id RETURNING outbox.id, timeout_seconds"""),
         {"space": store.workspace},
-    )
-    return result
+    ).one_or_none()
+    return Delivery(result.id, result.timeout_seconds) if result else None
 
 
 def claim(store: Store, delivery: UUID) -> Attempt | None:
@@ -183,4 +189,7 @@ def commit_result(job: Execution, work: Work, result: Outcome) -> None:
         )
     job.close_delivery()
     if state["status"] == "running":
-        job.store.enqueue(job.run_id, len(work.previous) + 2)
+        ordinal = len(work.previous) + 2
+        node = work.plan.nodes[work.plan.order[ordinal - 1]]
+        contract = work.run["contracts"]["nodes"][f"{node.type}@{node.version}"]
+        job.store.enqueue(job.run_id, ordinal, contract["timeout_seconds"])

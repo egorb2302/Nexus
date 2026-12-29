@@ -1,0 +1,45 @@
+x-consumer: &consumer
+  image: "${COMPOSE_PROJECT_NAME}-api"
+  pull_policy: never
+  profiles: [queue]
+  depends_on:
+    api:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  environment:
+    NEXUS_DATABASE_URL: postgresql+psycopg://postgres@/nexus?host=/var/run/postgresql
+  volumes:
+    - socket:/var/run/postgresql:ro
+  networks: [delivery]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  restart: on-failure
+services:
+  api:
+    environment:
+      NEXUS_QUEUE: "1"
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    profiles: [queue]
+    networks: [delivery]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+  worker:
+    <<: *consumer
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]
+    entrypoint: [".venv/bin/python", "-B", "-m", "celery", "-A", "nexus.worker:app",
+                 "worker", "--concurrency=1", "--without-gossip", "--without-mingle"]
+  dispatcher:
+    <<: *consumer
+    entrypoint: [".venv/bin/python", "-B", "-m", "nexus.dispatcher"]
+networks:
+  delivery:
+    internal: true

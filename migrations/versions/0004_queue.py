@@ -13,6 +13,7 @@ def upgrade() -> None:
             run_id uuid NOT NULL,
             ordinal integer NOT NULL CHECK (ordinal > 0),
             id uuid UNIQUE NOT NULL,
+            timeout_seconds integer NOT NULL CHECK (timeout_seconds IN (10,60)),
             available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             next_send_at timestamptz NOT NULL DEFAULT clock_timestamp(),
             deliveries integer NOT NULL DEFAULT 0,

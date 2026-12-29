@@ -23,7 +23,18 @@ def main() -> None:
     if args.compose:
         run(python, "-m", "pytest", "integration")
         run("docker", "compose", "--profile", "api", "config", "--quiet")
-        run("docker", "compose", "--profile", "queue", "config", "--quiet")
+        run(
+            "docker",
+            "compose",
+            "-f",
+            "compose.yaml",
+            "-f",
+            "compose.queue.yaml",
+            "--profile",
+            "queue",
+            "config",
+            "--quiet",
+        )
         run("docker", "compose", "build", "api")
         run("docker", "compose", "build", "demo")
         for at in ("2026-01-06T09:00Z", "2026-01-11T09:00Z"):

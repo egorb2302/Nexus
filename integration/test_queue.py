@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from nexus.database import StorageError, database
-from nexus.delivery import Attempt, claim, finish, heartbeat, reserve
+from nexus.delivery import Attempt, Delivery, claim, finish, heartbeat, reserve
 from nexus.demo import WEEK_ID
 from nexus.engine import Work
 from nexus.execution import Execution
@@ -17,6 +17,27 @@ from nexus.storage import Store
 from nexus.worker import deliver
 
 from .test_execution import command, prepare, request
+
+
+@pytest.fixture(autouse=True)
+def enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NEXUS_QUEUE", "1")
+
+
+def test_disabled_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = prepare(dispatch="background")
+    run = request(path).json()
+    start = f"versions/{run['workflow_version_id']}/runs"
+    monkeypatch.delenv("NEXUS_QUEUE")
+    body = dict(
+        input_refs=[{"dataset": WEEK_ID, "day": "2026-01-06"}],
+        dispatch="background",
+        mode="dry_run",
+    )
+    request(start, dict(body, idempotency_key="disabled"), 503)
+    replay = request(start, dict(body, idempotency_key="start"), 202).json()
+    assert replay["run_id"] == run["run_id"]
+    assert command(path, "cancel") == "cancelled"
 
 
 def pending(path: str) -> UUID:
@@ -51,10 +72,10 @@ def test_lost_publish_replays_and_scopes() -> None:
     delivery = pending(path)
     with database().begin() as conn:
         store = Store(conn)
-        assert reserve(store) == delivery
+        assert reserve(store) == Delivery(delivery, 10)
         assert reserve(store) is None
         conn.execute(text("UPDATE outbox SET next_send_at=now() WHERE id=:id"), {"id": delivery})
-        assert reserve(store) == delivery
+        assert reserve(store) == Delivery(delivery, 10)
         other = Store(conn, uuid4())
         assert reserve(other) is None
         assert claim(other, delivery) is None

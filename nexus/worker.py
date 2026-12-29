@@ -16,7 +16,7 @@ app.conf.update(
     task_serializer="json",
     task_ignore_result=True,
     task_acks_late=True,
-    task_time_limit=65,
+    task_time_limit=10,
     worker_prefetch_multiplier=1,
     worker_enable_remote_control=False,
     broker_transport_options={

@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID, uuid4
@@ -171,6 +172,8 @@ class Store:
         return differences(left, right)
 
     def start(self, version_id: UUID, body: StartRun) -> Document:
+        if body.dispatch == "background" and os.getenv("NEXUS_QUEUE") != "1":
+            raise StorageError(503, "queue_disabled", "Start Nexus with compose.queue.yaml")
         self.version(version_id)
         snapshot = capture(body.input_refs[0])
         result = self.one(
@@ -195,14 +198,20 @@ class Store:
         )
         self.event(result["run_id"], "queued")
         if body.dispatch == "background":
-            self.enqueue(result["run_id"], 1)
+            self.enqueue(result["run_id"], 1, 10)
         return result
 
-    def enqueue(self, run_id: UUID, ordinal: int) -> None:
+    def enqueue(self, run_id: UUID, ordinal: int, timeout: int) -> None:
         self.conn.execute(
-            text("""INSERT INTO outbox(workspace_id, run_id, ordinal, id)
-                    VALUES (:space, :run, :ordinal, :id)"""),
-            {"space": self.workspace, "run": run_id, "ordinal": ordinal, "id": uuid4()},
+            text("""INSERT INTO outbox(workspace_id, run_id, ordinal, id, timeout_seconds)
+                    VALUES (:space, :run, :ordinal, :id, :timeout)"""),
+            {
+                "space": self.workspace,
+                "run": run_id,
+                "ordinal": ordinal,
+                "id": uuid4(),
+                "timeout": timeout,
+            },
         )
 
     def event(
