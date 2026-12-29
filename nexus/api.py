@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import TypeAdapter
 from sqlalchemy.exc import OperationalError
@@ -500,3 +500,7 @@ app.include_router(router)
 editor = Path(__file__).resolve().parents[1] / "web" / "dist"
 if (editor / "index.html").is_file():
     app.mount("/editor", StaticFiles(directory=editor, html=True), name="editor")
+
+    @app.get("/", include_in_schema=False)
+    def open_editor() -> RedirectResponse:
+        return RedirectResponse("/editor/")

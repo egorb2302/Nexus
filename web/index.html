@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#faf6ed" />
+    <meta name="description" content="Connect local sources and publish a version of your Nexus workflow" />
+    <meta property="og:title" content="Nexus workflow editor" />
+    <meta property="og:description" content="Edit a workflow and check its connections" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/editor/mark.svg" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Nexus workflow editor" />
+    <meta name="twitter:description" content="Edit a workflow and check its connections" />
+    <meta name="twitter:image" content="/editor/mark.svg" />
+    <link rel="icon" href="/editor/mark.svg" />
+    <title>Nexus workflow editor</title>
+    <style>
+      body {margin:0;background:#faf6ed;color:#1f352a}
+      .opening {position:fixed;inset:0;background:#faf6ed;display:grid;place-content:center;font:36px Georgia,serif}
+      .opening::after {content:"";height:2px;background:#486b43;margin-top:12px;transform-origin:left;animation:draw 1s ease-in-out infinite alternate}
+      @keyframes draw {from{transform:scaleX(.14)}to{transform:scaleX(1)}}
+      @media(prefers-reduced-motion:reduce){.opening::after{animation:none}}
+    </style>
+  </head>
+  <body>
+    <div id="root"><div class="opening" role="status">Nexus</div></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

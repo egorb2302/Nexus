@@ -1,0 +1,357 @@
+.editor-palette,
+.editor-inspector {
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: Georgia, serif;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.editor-palette,
+.editor-inspector,
+.palette-scroll,
+.inspector-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.editor-palette {
+  height: 100%;
+  padding: 0 12px;
+  border-radius: 2px;
+}
+
+.editor-inspector {
+  position: relative;
+  max-height: inherit;
+  margin-right: 15px;
+  border-radius: 5px 0 0 5px;
+}
+
+.palette-scroll,
+.inspector-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.inspector-scroll {
+  padding: 0 14px 8px;
+}
+
+:is(.palette-scroll, .inspector-scroll)::-webkit-scrollbar {
+  width: 5px;
+}
+
+:is(.palette-scroll, .inspector-scroll)::-webkit-scrollbar-thumb {
+  background: var(--line);
+}
+
+:is(.editor-palette, .editor-inspector) :is(button, input, select) {
+  color: inherit;
+  font: inherit;
+}
+
+:is(.editor-palette, .editor-inspector) button {
+  cursor: pointer;
+  background: transparent;
+}
+
+:is(.editor-palette, .editor-inspector) button:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+  opacity: .53;
+}
+
+:is(.editor-palette, .editor-inspector) :is(button, input, select):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.palette-heading,
+.inspector-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.palette-heading {
+  min-height: 56px;
+  justify-content: space-between;
+}
+
+.inspector-heading {
+  min-height: 64px;
+  padding: 0 5px;
+}
+
+.palette-heading h2,
+.inspector-heading h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.editor-palette svg,
+.editor-inspector svg {
+  flex: none;
+  stroke-width: 1.5;
+}
+
+.editor-palette .palette-close,
+.editor-inspector .inspector-close {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.editor-palette .palette-close {
+  width: 26px;
+  height: 29px;
+  border: 0;
+}
+
+.editor-inspector .inspector-close {
+  position: absolute;
+  z-index: 1;
+  top: -1px;
+  right: -16px;
+  width: 16px;
+  height: min(128px, calc(100% + 2px));
+  align-items: start;
+  padding-top: 9px;
+  border: 1px solid var(--ink);
+  border-radius: 0 4px 4px 0;
+  background: var(--lime);
+}
+
+.inspector-close::before {
+  position: absolute;
+  inset: 0 -2px 0 -6px;
+  content: "";
+}
+
+.palette-group + .palette-group {
+  border-top: 1px solid var(--line);
+}
+
+.palette-group ul,
+.connection-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.palette-group ul {
+  padding-bottom: 10px;
+}
+
+:is(.editor-palette, .editor-inspector) .panel-fold-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 45px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 0 4px;
+  border: 0;
+  font-size: 19px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.panel-fold-toggle[aria-expanded="false"] > svg {
+  rotate: -90deg;
+}
+
+.panel-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.panel-fold[data-open="false"] {
+  grid-template-rows: 0fr;
+}
+
+.panel-fold-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.editor-palette .palette-node {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 5px;
+  border: 0;
+  font-size: 17px;
+  line-height: 1.13;
+  text-align: left;
+}
+
+.palette-node > span {
+  overflow-wrap: anywhere;
+}
+
+.palette-node small {
+  display: block;
+  margin-top: 2px;
+  font: 11px/1.2 var(--sans, "Segoe UI", sans-serif);
+}
+
+.panel-note,
+.panel-error {
+  margin: 8px 0;
+  font: 12px/1.4 var(--sans, "Segoe UI", sans-serif);
+}
+
+.panel-error {
+  grid-column: 1/-1;
+  margin: 0;
+  color: #842e20;
+}
+
+.inspector-parameters h3 {
+  margin: 0;
+  padding: 9px 5px 7px;
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.inspector-parameters {
+  padding-bottom: 12px;
+}
+
+.inspector-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 143px);
+  align-items: center;
+  gap: 6px;
+  padding: 14px 5px 0;
+  font-size: 17px;
+}
+
+.inspector-field output {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font: 12px/1.3 var(--sans, "Segoe UI", sans-serif);
+}
+
+.parameter-number {
+  display: grid;
+  grid-template-columns: 33px minmax(0, 1fr) 33px;
+  min-height: 37px;
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.parameter-number button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+}
+
+.editor-inspector .parameter-number input {
+  min-width: 0;
+  width: 100%;
+  padding: 0 3px;
+  border: solid var(--line);
+  border-width: 0 1px;
+  border-radius: 0;
+  background: transparent;
+  text-align: center;
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-inspector .parameter-number input[aria-invalid="true"] {
+  color: #842e20;
+}
+
+.editor-inspector select {
+  min-width: 0;
+  width: 100%;
+  min-height: 31px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  font: 12px var(--sans, "Segoe UI", sans-serif);
+  text-overflow: ellipsis;
+}
+
+.inspector-connections {
+  border-top: 1px solid var(--line);
+}
+
+.editor-inspector .panel-fold-toggle {
+  min-height: 32px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.connection-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 5px;
+  border-bottom: 1px solid var(--line);
+  font: 12px/1.45 var(--sans, "Segoe UI", sans-serif);
+}
+
+.connection-list span {
+  overflow-wrap: anywhere;
+}
+
+.connection-list button,
+.editor-inspector .inspector-delete {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 5px;
+  border: 0;
+}
+
+.editor-inspector .inspector-delete {
+  align-self: flex-start;
+  min-height: 25px;
+  font: 12px var(--sans, "Segoe UI", sans-serif);
+}
+
+.connection-controls {
+  display: grid;
+  gap: 4px;
+  padding: 8px 5px;
+  font: 12px/1.3 var(--sans, "Segoe UI", sans-serif);
+}
+
+.connection-controls select + label {
+  margin-top: 4px;
+}
+
+.connection-controls button {
+  justify-self: start;
+  min-height: 29px;
+  margin-top: 3px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+
+@media (hover: hover) {
+  :is(.editor-palette, .editor-inspector) button:not(:disabled, [aria-disabled="true"]):hover {
+    background: color-mix(in srgb, var(--lime), var(--paper) 60%);
+  }
+}

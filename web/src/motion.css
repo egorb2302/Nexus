@@ -1,0 +1,90 @@
+button {
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.command-bar button:focus-visible {
+  outline-color: var(--lime);
+}
+
+button:enabled:active {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 40%, transparent);
+  transition-duration: 55ms;
+}
+
+.step-box {
+  transition: background-color 145ms ease-out, border-color 145ms ease-out, box-shadow 145ms ease-out;
+}
+
+.step-box.is-selected {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 24%, transparent);
+}
+
+.react-flow__node:focus-visible .step-box {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.react-flow__edge path {
+  transition: stroke 135ms ease-out;
+}
+
+@media (hover: hover) {
+  button:enabled:hover:not(:active) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent);
+  }
+
+  .command-bar button:enabled:hover:not(:active) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lime) 58%, currentColor);
+  }
+
+  .react-flow__node:hover .step-box:not(.is-selected) {
+    background-color: color-mix(in srgb, var(--paper) 93%, var(--ink));
+  }
+
+  .react-flow__edge:not(.selected):hover .react-flow__edge-path {
+    stroke: color-mix(in srgb, var(--ink) 72%, var(--line));
+  }
+}
+
+.palette-slot,
+.inspector-slot,
+dialog[open],
+.notice {
+  animation: nexus-ink-in 160ms ease-out;
+}
+
+.notice {
+  animation-duration: 120ms;
+}
+
+@keyframes nexus-ink-in {
+  from {
+    opacity: 0.88;
+  }
+}
+
+.panel-fold { transition: grid-template-rows 160ms ease-out; }
+.panel-fold-toggle > svg { transition: rotate 160ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-fold,
+  .panel-fold-toggle > svg,
+  button,
+  button:enabled:active,
+  .step-box,
+  .react-flow__edge path {
+    transition: none;
+  }
+
+  .palette-slot,
+  .inspector-slot,
+  dialog[open],
+  .notice {
+    animation: none;
+  }
+}
