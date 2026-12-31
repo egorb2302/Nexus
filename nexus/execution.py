@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import datetime
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -105,7 +106,7 @@ class Execution:
         )
         return [dict(row) for row in rows.mappings()]
 
-    def save_step(self, step: Step, ordinal: int) -> None:
+    def save_step(self, step: Step, ordinal: int, started: datetime | None) -> None:
         result = step.result
         self.store.conn.execute(
             text("""INSERT INTO step_runs(workspace_id, run_id, node_id, ordinal,
@@ -125,11 +126,13 @@ class Execution:
                 "narrative": result.narrative,
             },
         )
+        if started and result.status not in {"blocked", "skipped"}:
+            self.store.event(self.run_id, "running", step.node_id, at=started)
         self.store.event(
             self.run_id, result.status, step.node_id, result.error_code, result.warnings
         )
 
-    def advance(self, catalog: Catalog) -> Document:
+    def advance(self, catalog: Catalog, *, timed: bool = False) -> Document:
         current = self.state(lock=True)
         if current["status"] not in ACTIVE:
             return current
@@ -139,7 +142,8 @@ class Execution:
         work = self.prepare(run, catalog)
         if work is None:
             return self.state()
-        return self.complete(work, work.evaluate())
+        started = self.store.conn.scalar(text("SELECT clock_timestamp()")) if timed else None
+        return self.complete(work, work.evaluate(), started)
 
     def prepare(self, run: Document, catalog: Catalog, token: UUID | None = None) -> Work | None:
         if run["status"] != "running":
@@ -186,8 +190,10 @@ class Execution:
             )
         return work
 
-    def complete(self, work: Work, outcome: Outcome) -> Document:
-        self.save_step(Step(work.node_id, work.input_digest, outcome), len(work.previous) + 1)
+    def complete(self, work: Work, outcome: Outcome, started: datetime | None = None) -> Document:
+        self.save_step(
+            Step(work.node_id, work.input_digest, outcome), len(work.previous) + 1, started
+        )
         save(self.store, work, outcome)
         completed = {**work.previous, work.node_id: outcome}
         status = run_status(work.plan, completed)

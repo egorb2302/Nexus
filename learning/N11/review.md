@@ -1,0 +1,11 @@
+# N11 local verification
+
+Baseline `03912af`. No schema change. Use [the editor guide](../../README.ru.md#n11--инспектор-запусков) and [the operating decisions](../../DECISIONS.md#n11--run-inspector).
+
+- `uv run --locked python scripts/check.py` passed Ruff, mypy and 116 Python tests. The recovery poll retries a transient SQLAlchemy pool timeout.
+- `uv run --locked python -m pytest integration` passed 90 tests against disposable PostgreSQL. The disconnect test pauses the second step, sends ASGI http.disconnect after event 1 and verifies the remaining 20 events and successful completion. SSE resumes after the later of Last-Event-ID and after. Separate checks cover repeated commands, source revocation, rejection of live profiles, unchanged Inbox, replay lineage, pre-model synthetic snapshots and recovery after a committed step.
+- `npm --prefix web test` passed 10 tests. TypeScript and Vite passed with dependency directive and chunk size warnings (about 520 kB minified).
+- The isolated Edge suite passed 9 tests. The inspector compares two published versions, runs a dry preview, checks 21 events, opens Compose brief evidence and attempt times, changes steps on mobile and closes the page after requesting replay. The API reports nine steps with no Inbox row. Tested at 320, 375, 1280, 1440 and 1920 px. No horizontal overflow. Local captures in .impeccable/review.
+- The API image build and original browser run passed in an isolated stack. Final browser checks used the installed image with current source mounted read-only while another heavy job prevented a second Docker build. The last shutdown check kept a queued manual SSE stream open. The original one-second container grace killed the process. With five seconds for Uvicorn and twenty for Compose it exited with code 0 in 6.60 seconds. Disposable stacks removed.
+
+Independent reviews prompted recovery polling, authorized history filtering before limiting, timed manual steps, legacy replay, HTTP disconnect coverage, bounded shutdown, a compact mobile picker and singular meeting labels. Queue attempts retain their actual leases. Manual step timings commit together with the result. No live model, private source, external delivery, owner practice, release or N10 visual gate acceptance claimed.

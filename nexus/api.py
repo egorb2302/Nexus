@@ -1,22 +1,26 @@
+import asyncio
 import re
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import TypeAdapter
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
 from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
 from .database import StorageError, check_database, database, unavailable
-from .execution import Execution
+from .execution import ACTIVE, Execution
 from .local_files import SourceFault, allowed, kind
 from .models import FIELDS
 from .registry import Catalog, catalog
@@ -71,7 +75,27 @@ class ValidatedDraft(Validated):
     revision: int
 
 
+async def recover_previews(interval: float = 10) -> None:
+    while True:
+        try:
+            await asyncio.to_thread(resume_previews)
+        except OperationalError, StorageError, PoolTimeout:
+            pass
+        await asyncio.sleep(interval)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    recovery = asyncio.create_task(recover_previews())
+    try:
+        yield
+    finally:
+        recovery.cancel()
+        await asyncio.gather(recovery, return_exceptions=True)
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Nexus",
     version="0.1.0",
     docs_url=None,
@@ -410,6 +434,69 @@ def occurrence_history(
     return Planner(store).history(schedule_id, limit, offset)
 
 
+@router.get("/workflows/{workflow_id}/runs", response_model=list[Run])
+def history_runs(workflow_id: UUID, store: Storage) -> list[Document]:
+    store.one("SELECT id FROM workflows WHERE workspace_id=:space AND id=:id", id=workflow_id)
+    sources = Sources(store)
+    history = []
+    with store.conn.scalars(
+        text("""SELECT r.run_id FROM run_inputs r JOIN versions v
+                ON r.workspace_id=v.workspace_id AND r.workflow_version_id=v.id
+                WHERE v.workspace_id=:space AND v.workflow_id=:workflow
+                ORDER BY r.created_at DESC, r.run_id DESC"""),
+        {"space": store.workspace, "workflow": workflow_id},
+        execution_options={"yield_per": 30},
+    ) as ids:
+        for key in ids:
+            if sources.can_read(key):
+                history.append(store.run(key))
+                if len(history) == 30:
+                    break
+    return history
+
+
+def resume_previews() -> None:
+    with database().begin() as connection:
+        store = Store(connection)
+        pending = connection.scalars(
+            text("""SELECT r.run_id FROM runs r JOIN run_inputs i USING (workspace_id, run_id)
+                    WHERE r.workspace_id=:space AND r.dispatch='manual'
+                      AND r.status IN ('queued','running') AND i.mode='dry_run'
+                      AND EXISTS (
+                          SELECT FROM commands c WHERE c.workspace_id=r.workspace_id
+                          AND (c.operation LIKE 'preview:%' OR c.operation LIKE 'replay:%')
+                          AND c.response->>'run_id'=r.run_id::text
+                      ) ORDER BY i.created_at LIMIT 30"""),
+            {"space": store.workspace},
+        ).all()
+    for run_id in pending:
+        finish_preview(run_id)
+
+
+def finish_preview(run_id: UUID) -> None:
+    for _ in range(MAX_NODES):
+        with database().begin() as connection:
+            job = Execution(Store(connection), run_id)
+            if job.state(lock=True)["status"] not in ACTIVE:
+                return
+            if job.advance(catalog_data, timed=True)["status"] != "running":
+                return
+
+
+@router.post("/versions/{version_id}/dry-run", status_code=202, response_model=RunReceipt)
+def dry_run(version_id: UUID, body: Command, store: Storage, tasks: BackgroundTasks) -> Document:
+    receipt = store.once(f"preview:{version_id}", body, lambda: store.preview(version_id))
+    tasks.add_task(finish_preview, UUID(str(receipt["run_id"])))
+    return receipt
+
+
+@router.post("/runs/{run_id}/replay", status_code=202, response_model=RunReceipt)
+def replay(run_id: UUID, body: Command, store: Storage, tasks: BackgroundTasks) -> Document:
+    receipt = store.once(f"replay:{run_id}", body, lambda: store.replay(run_id))
+    tasks.add_task(finish_preview, UUID(str(receipt["run_id"])))
+    return receipt
+
+
 @router.get("/runs/{run_id}", response_model=Run)
 def read_run(run_id: UUID, store: Storage) -> Document:
     return store.run(run_id)
@@ -442,10 +529,59 @@ def cancel_run(run_id: UUID, body: Command, store: Storage) -> Document:
     return store.once(f"cancel:{run_id}", body, Execution(store, run_id).cancel)
 
 
-@router.get("/runs/{run_id}/events", response_model=list[EventRecord])
+def event_batch(run_id: UUID, after: int) -> tuple[list[Document], bool]:
+    with database().begin() as connection:
+        store = Store(connection)
+        Sources(store).authorize_run(run_id)
+        job = Execution(store, run_id)
+        finished = job.state()["status"] not in ACTIVE
+        return job.events(after), finished
+
+
+async def stream_events(run_id: UUID, after: int) -> AsyncGenerator[str]:
+    idle = 0
+    while True:
+        try:
+            rows, finished = await asyncio.to_thread(event_batch, run_id, after)
+        except StorageError:
+            yield "event: end\ndata: unavailable\n\n"
+            return
+        for row in rows:
+            event = EventRecord.model_validate(row)
+            after = event.sequence
+            yield f"id: {after}\ndata: {event.model_dump_json()}\n\n"
+        if finished:
+            yield "event: end\ndata: complete\n\n"
+            return
+        idle = 0 if rows else idle + 1
+        if idle >= 20:
+            idle = 0
+            yield ": keepalive\n\n"
+        await asyncio.sleep(0.5)
+
+
+@router.get(
+    "/runs/{run_id}/events",
+    response_model=list[EventRecord],
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
 def events(
-    run_id: UUID, store: Storage, after: Annotated[int, Query(ge=0, le=2147483647)] = 0
-) -> list[Document]:
+    run_id: UUID,
+    store: Storage,
+    request: Request,
+    after: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> list[Document] | StreamingResponse:
+    if "text/event-stream" in request.headers.get("accept", "").lower():
+        Execution(store, run_id).state()
+        Sources(store).authorize_run(run_id)
+        cursor = request.headers.get("last-event-id", "0")
+        if not re.fullmatch("[0-9]{1,10}", cursor) or int(cursor) > 2147483647:
+            raise StorageError(422, "invalid_cursor", "Expected a non-negative event sequence")
+        return StreamingResponse(
+            stream_events(run_id, max(after, int(cursor))),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Vary": "Accept"},
+        )
     return Execution(store, run_id).events(after)
 
 

@@ -1,4 +1,7 @@
-import type { Catalog, Draft, Problem, Published, Snapshot, Source, Validated, Workflow } from "./contracts.ts"
+import type {
+  Catalog, Draft, InboxBrief, Problem, Published, Run, RunAttempt, RunReceipt, RunStep,
+  Snapshot, Source, Validated, VersionComparison, Workflow,
+} from "./contracts.ts"
 
 export class RequestFailure extends Error {
   readonly problem: Problem
@@ -46,6 +49,8 @@ async function request<T>(path: string, method = "GET", data?: object): Promise<
 }
 
 const route = (id: string) => "workflows/" + encodeURIComponent(id)
+const runRoute = (id: string) => "runs/" + encodeURIComponent(id)
+const versionRoute = (id: string) => "versions/" + encodeURIComponent(id)
 
 export const api = {
   catalog: () => request<Catalog>("node-types"),
@@ -66,4 +71,14 @@ export const api = {
     request<Published>(route(id) + "/publish", "POST", {
       expected_revision: revision, idempotency_key: key,
     }),
+  versions: (id: string) => request<Published[]>(route(id) + "/versions"),
+  runs: (id: string) => request<Run[]>(route(id) + "/runs"),
+  run: (id: string) => request<Run>(runRoute(id)),
+  steps: (id: string) => request<RunStep[]>(runRoute(id) + "/steps"),
+  attempts: (id: string) => request<RunAttempt[]>(runRoute(id) + "/attempts"),
+  runEvents: (id: string, after: number) => new EventSource("/api/v1/" + runRoute(id) + "/events?after=" + after),
+  dryRun: (id: string, key: string) => request<RunReceipt>(versionRoute(id) + "/dry-run", "POST", { idempotency_key: key }),
+  replay: (id: string, key: string) => request<RunReceipt>(runRoute(id) + "/replay", "POST", { idempotency_key: key }),
+  compare: (from: string, to: string) => request<VersionComparison>(versionRoute(from) + "/compare/" + encodeURIComponent(to)),
+  brief: (id: string, node: string) => request<InboxBrief>("inbox/" + encodeURIComponent(id) + "/" + encodeURIComponent(node)),
 }

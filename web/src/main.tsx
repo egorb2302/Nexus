@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
-import { Check, ChevronDown, Menu, Plus, Redo2, Undo2, X } from "lucide-react"
+import { Activity, Check, ChevronDown, Menu, Plus, Redo2, Undo2, X } from "lucide-react"
 import daily from "../../examples/daily.json"
 import { api, RequestFailure } from "./api"
 import { Canvas } from "./Canvas"
 import type { Catalog, Graph, Link, NodeSpec, Position, Snapshot, Source, Workflow } from "./contracts"
 import { createStep, linkIssue, positions, removeStep, specification } from "./graph"
 import { Inspector, Palette } from "./Panels"
+import { RunInspector } from "./RunInspector"
 import { asProblem, DraftSession } from "./session"
 import "@xyflow/react/style.css"
 import "./style.css"
@@ -107,6 +108,7 @@ function Editor({ catalog, session, sources, replace, openError }: Workspace & {
   const [edge, setEdge] = useState<number>()
   const [palette, setPalette] = useState(!narrow())
   const [dialog, setDialog] = useState(!!openError)
+  const [showRuns, setShowRuns] = useState(false)
   const [busy, setBusy] = useState(false)
   const [invalid, setInvalid] = useState(false)
   const [warning, setWarning] = useState("")
@@ -224,7 +226,7 @@ function Editor({ catalog, session, sources, replace, openError }: Workspace & {
 
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (dialog || e.defaultPrevented || (e.target as HTMLElement)?.closest("input,select,textarea,[contenteditable]")) return
+      if (dialog || showRuns || e.defaultPrevented || (e.target as HTMLElement)?.closest("input,select,textarea,[contenteditable]")) return
       const key = e.key.toLowerCase()
       if (key === "escape") select()
       else if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) history(e.shiftKey || key === "y")
@@ -305,10 +307,14 @@ function Editor({ catalog, session, sources, replace, openError }: Workspace & {
     </div></header>
     <div className="title-row">
       <h1 title={session.name}>{session.name}</h1>
-      {(!palette || narrow()) && <button className="add-button" disabled={blocked} onClick={() => {
-        if (narrow()) select()
-        setPalette(!palette)
-      }}><Plus />Add node</button>}
+      <div className="title-actions">
+        {(!palette || narrow()) && <button className="add-button" disabled={blocked} onClick={() => {
+          if (narrow()) select()
+          setPalette(!palette)
+        }}><Plus />Add node</button>}
+        <button className="run-inspector-open" type="button" aria-label="Run Inspector" aria-haspopup="dialog"
+          disabled={disabled} onClick={() => setShowRuns(true)}><Activity /><span>Run Inspector</span></button>
+      </div>
     </div>
     <div className="workspace">
       <Canvas doc={doc} catalog={catalog} selected={selected} edge={edge} faulty={faulty} disabled={blocked}
@@ -344,6 +350,7 @@ function Editor({ catalog, session, sources, replace, openError }: Workspace & {
     </div>
     {dialog && <WorkflowDialog initialMessage={openError && !identity ? "Could not open the saved draft. " + openError : undefined}
       onPick={open} close={() => setDialog(false)} />}
+    {showRuns && <RunInspector workflow={identity?.id} name={session.name} close={() => setShowRuns(false)} />}
   </main>
 }
 

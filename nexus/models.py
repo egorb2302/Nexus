@@ -152,7 +152,9 @@ def recording(kind: str, base: Outcome, scenario: str, number: int) -> Reply:
         }
     else:
         tasks, meetings = len(base.output["tasks"]), len(base.output["events"])
-        data = {"summary": f"Demo · {tasks} tasks, {meetings} meetings"}
+        task_label = "task" if tasks == 1 else "tasks"
+        meeting_label = "meeting" if meetings == 1 else "meetings"
+        data = {"summary": f"{tasks} {task_label}, {meetings} {meeting_label}"}
     return Reply(json.dumps(data), 0, 0)
 
 

@@ -15,7 +15,11 @@ if __name__ == "__main__":
         scheduler.start()
     try:
         uvicorn.run(
-            "nexus.api:app", host=os.getenv("NEXUS_BIND", "127.0.0.1"), port=3730, access_log=False
+            "nexus.api:app",
+            host=os.getenv("NEXUS_BIND", "127.0.0.1"),
+            port=3730,
+            access_log=False,
+            timeout_graceful_shutdown=5,
         )
     finally:
         stop.set()

@@ -1,6 +1,6 @@
 import os
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -11,10 +11,12 @@ from sqlalchemy import Connection, text
 from .budget import policy
 from .contracts import Graph
 from .database import DEMO_SPACE, StorageError
+from .demo import REFERENCE, WEEK_ID
 from .registry import Catalog
 from .revisions import (
     Command,
     CreateWorkflow,
+    DemoRef,
     Document,
     Publish,
     SaveDraft,
@@ -26,7 +28,7 @@ from .revisions import (
     draft_data,
     execution_digest,
 )
-from .sources import Sources
+from .sources import Sources, connected
 from .validation import InvalidGraph, validate_graph
 from .wallclock import resolve, zone
 
@@ -176,6 +178,48 @@ class Store:
             raise StorageError(409, "different_workflows", "Select versions of the same workflow")
         return differences(left, right)
 
+    def preview(self, version_id: UUID, original: UUID | None = None) -> Document:
+        if original is not None:
+            return self._replay(self.run(original), version_id)
+        if connected(Graph.model_validate(self.version(version_id)["graph"])):
+            raise StorageError(409, "preview_unavailable", "Preview requires synthetic inputs")
+        return self.start(
+            version_id,
+            StartRun(
+                idempotency_key=uuid4().hex,
+                mode="dry_run",
+                input_refs=[DemoRef.model_validate({"dataset": WEEK_ID, "day": REFERENCE[:10]})],
+            ),
+        )
+
+    def replay(self, run_id: UUID) -> Document:
+        run = self.run(run_id)
+        return self._replay(run, run["workflow_version_id"])
+
+    def _replay(self, run: Document, version_id: UUID) -> Document:
+        snapshot = dict(run["snapshot"])
+        model = snapshot.get("model", {})
+        if (
+            run["workflow_version_id"] != version_id
+            or digest(snapshot) != run["input_digest"]
+            or snapshot.get("dataset") not in {WEEK_ID, "synthetic-weekly-v1"}
+            or "sources" in snapshot
+            or connected(Graph.model_validate(run["graph"]))
+            or (
+                "model" in snapshot
+                and (
+                    not isinstance(model, dict)
+                    or model.get("profile") != "demo"
+                    or model.get("provider") != "recorded"
+                    or model.get("simulated") is not True
+                )
+            )
+        ):
+            raise StorageError(409, "replay_unavailable", "Cannot replay these inputs safely")
+        snapshot.pop("local_inbox", None)
+        snapshot["replay_of"] = str(run["run_id"])
+        return self._insert_run(version_id, "dry_run", "manual", run["input_refs"], snapshot)
+
     def start(
         self, version_id: UUID, body: StartRun, *, automatic: Document | None = None
     ) -> Document:
@@ -215,6 +259,13 @@ class Store:
                 raise StorageError(422, "missing_inbox", "Local delivery requires an Inbox node")
             snapshot["local_inbox"] = True
         snapshot["model"] = settings
+        return self._insert_run(
+            version_id, body.mode, body.dispatch, jsonable_encoder(body.input_refs), snapshot
+        )
+
+    def _insert_run(
+        self, version_id: UUID, mode: str, dispatch: str, refs: list[Document], snapshot: Document
+    ) -> Document:
         result = self.one(
             """INSERT INTO run_inputs(workspace_id, run_id, workflow_version_id, mode,
                                       input_refs, snapshot, digest)
@@ -222,8 +273,8 @@ class Store:
                RETURNING run_id, workflow_version_id, mode, digest AS input_digest, created_at""",
             id=uuid4(),
             version=version_id,
-            mode=body.mode,
-            refs=Jsonb(jsonable_encoder(body.input_refs)),
+            mode=mode,
+            refs=Jsonb(refs),
             snapshot=Jsonb(snapshot),
             digest=digest(snapshot),
         )
@@ -232,12 +283,12 @@ class Store:
                 """INSERT INTO runs(workspace_id, run_id, dispatch) VALUES (:space, :id, :dispatch)
                    RETURNING status""",
                 id=result["run_id"],
-                dispatch=body.dispatch,
+                dispatch=dispatch,
             )
         )
         self.event(result["run_id"], "queued")
-        sources.link(result["run_id"], snapshot)
-        if body.dispatch == "background":
+        Sources(self).link(result["run_id"], snapshot)
+        if dispatch == "background":
             self.enqueue(result["run_id"], 1, 10)
         return result
 
@@ -261,17 +312,19 @@ class Store:
         node: str | None = None,
         error: str | None = None,
         warnings: tuple[str, ...] = (),
+        at: datetime | None = None,
     ) -> None:
         self.conn.execute(
             text("""INSERT INTO run_events(workspace_id, run_id, sequence, kind, status,
-                                           node_id, error_code, warnings)
+                                           node_id, error_code, warnings, created_at)
                     SELECT :space, :run, COALESCE(max(sequence), 0)+1, :kind, :status,
-                           :node, :error, :warnings FROM run_events
-                    WHERE workspace_id=:space AND run_id=:run"""),
+                           :node, :error, :warnings, COALESCE(:at, clock_timestamp())
+                    FROM run_events WHERE workspace_id=:space AND run_id=:run"""),
             {
                 "space": self.workspace,
                 "run": run_id,
                 "kind": "step" if node else "run",
+                "at": at,
                 "status": status,
                 "node": node,
                 "error": error,
@@ -283,6 +336,7 @@ class Store:
         Sources(self).authorize_run(run_id)
         return self.one(
             """SELECT r.run_id, r.workflow_version_id, r.mode, r.input_refs, r.snapshot,
+                      r.mode='dry_run' AS dry_run, (r.snapshot->>'replay_of')::uuid AS replay_of,
                       r.digest AS input_digest, r.created_at, v.number, v.digest,
                       v.graph, v.contracts, s.status, s.dispatch,
                       last_event.error_code, last_event.warnings

@@ -73,6 +73,8 @@ class RunReceipt(BaseModel):
 
 
 class Run(RunReceipt):
+    dry_run: bool
+    replay_of: UUID | None
     dispatch: str
     input_refs: list[DemoRef | ConnectedRef | WeeklyRef]
     snapshot: Document

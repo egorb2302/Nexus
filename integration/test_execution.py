@@ -2,7 +2,7 @@ import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from uuid import UUID, uuid4
 
 import httpx
@@ -12,12 +12,14 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from sqlalchemy.exc import DBAPIError
+from starlette.types import Message
 
-from nexus.api import app
+from nexus.api import app, resume_previews
 from nexus.database import StorageError, database
 from nexus.demo import WEEK_ID
 from nexus.execution import Execution
-from nexus.revisions import Document
+from nexus.registry import Catalog
+from nexus.revisions import Command, Document
 from nexus.storage import Store
 
 
@@ -72,6 +74,135 @@ def command(path: str, action: str, key: str = "key") -> str:
     return str(result["status"])
 
 
+def test_resume_after_last_event_id() -> None:
+    path = prepare()
+    assert command(path, "execute") == "succeeded"
+    history = request(f"{path}/events").json()
+
+    async def stream(cursor: str, after: int = 0) -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1/api/v1/"
+        ) as client:
+            return await client.get(
+                f"{path}/events?after={after}",
+                headers={"Accept": "text/event-stream", "Last-Event-ID": cursor},
+            )
+
+    for cursor, after in [(0, 0), (3, 1), (1, 4), (len(history), 0)]:
+        response = asyncio.run(stream(str(cursor), after))
+        assert response.headers["content-type"].startswith("text/event-stream")
+        frames = response.text.strip().split("\n\n")
+        assert frames.pop() == "event: end\ndata: complete"
+        expected = history[max(cursor, after) :]
+        assert [int(f.splitlines()[0][4:]) for f in frames] == [e["sequence"] for e in expected]
+        assert [json.loads(f.splitlines()[1][6:]) for f in frames] == expected
+    for invalid in ("-1", "2147483648", "invalid"):
+        assert asyncio.run(stream(invalid)).status_code == 422
+
+
+def test_disconnect_during_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    version = request(prepare()).json()["workflow_version_id"]
+    waiting = Event()
+    resume = Event()
+    current: list[UUID] = []
+    advance = Execution.advance
+
+    def pause(job: Execution, catalog: Catalog, *, timed: bool = False) -> Document:
+        if not current:
+            current.append(job.run_id)
+        elif not waiting.is_set():
+            waiting.set()
+            assert resume.wait(10)
+        return advance(job, catalog, timed=timed)
+
+    async def disconnect() -> None:
+        received = asyncio.Event()
+
+        async def receive() -> Document:
+            await received.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: Message) -> None:
+            if message.get("body", b"").startswith(b"id: 1\n"):
+                received.set()
+
+        async with asyncio.timeout(5):
+            await app(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": f"/api/v1/runs/{current[0]}/events",
+                    "headers": [(b"host", b"127.0.0.1"), (b"accept", b"text/event-stream")],
+                    "query_string": b"",
+                },
+                receive,
+                send,
+            )
+        assert received.is_set()
+
+    monkeypatch.setattr(Execution, "advance", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(
+            request, f"versions/{version}/dry-run", {"idempotency_key": "detach"}, 202
+        )
+        try:
+            assert waiting.wait(10)
+            asyncio.run(disconnect())
+            assert request(f"runs/{current[0]}").json()["status"] == "running"
+        finally:
+            resume.set()
+        future.result()
+    assert request(f"runs/{current[0]}").json()["status"] == "succeeded"
+    events = request(f"runs/{current[0]}/events?after=1").json()
+    assert [row["sequence"] for row in events] == list(range(2, 22))
+
+
+def test_recover_interrupted_preview_and_legacy_replay() -> None:
+    untouched = prepare()
+    source = request(untouched).json()
+    version = UUID(source["workflow_version_id"])
+    with database().begin() as conn:
+        store = Store(conn)
+        receipt = store.once(
+            f"preview:{version}",
+            Command(idempotency_key="resume"),
+            lambda: store.preview(version),
+        )
+        snapshot = source["snapshot"]
+        del snapshot["model"]
+        old = store._insert_run(version, "dry_run", "manual", source["input_refs"], snapshot)
+        replay = store.replay(old["run_id"])
+    path = f"runs/{receipt['run_id']}"
+    assert command(path, "step") == "running"
+    database().dispose()
+    resume_previews()
+    resume_previews()
+    assert request(path).json()["status"] == "succeeded"
+    assert len(request(f"{path}/steps").json()) == 9
+    assert request(untouched).json()["status"] == "queued"
+    assert command(f"runs/{replay['run_id']}", "execute") == "succeeded"
+
+
+def test_preview_replay_and_history() -> None:
+    original = request(prepare()).json()
+    version = original["workflow_version_id"]
+    workflow = request(f"versions/{version}").json()["workflow_id"]
+    body = {"idempotency_key": "inspect"}
+    preview = request(f"versions/{version}/dry-run", body, 202).json()["run_id"]
+    assert request(f"versions/{version}/dry-run", body, 202).json()["run_id"] == preview
+    path = f"runs/{preview}"
+    assert request(path).json()["status"] == "succeeded"
+    assert request(f"{path}/inbox").json() == []
+    copy = request(f"{path}/replay", body, 202).json()["run_id"]
+    assert request(f"{path}/replay", body, 202).json()["run_id"] == copy
+    history = request(f"workflows/{workflow}/runs").json()
+    assert [r["run_id"] for r in history] == [copy, preview, original["run_id"]]
+    assert history[0]["dry_run"] and history[0]["replay_of"] == preview
+    assert history[0]["status"] == "succeeded"
+    assert request(f"runs/{copy}/inbox").json() == []
+    assert len(request(f"runs/{copy}/steps").json()) == 9
+
+
 def check_guard(revision: str, reason: str) -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(revision)
     assert script is not None
@@ -112,6 +243,7 @@ def test_reference_and_event_cursor() -> None:
     assert request(f"{path}/events?after=3").json() == events[3:]
     assert command(path, "execute") == command(path, "execute", "new") == "succeeded"
     assert request(f"{path}/events").json() == events
+
     assert request(f"{path}/steps").json() == steps
     request(f"{path}/cancel", {"idempotency_key": "late"}, 409)
 

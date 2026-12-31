@@ -29,3 +29,69 @@ export type Source = { id: string; kind: string; revoked_at: string | null; erro
 export type Problem = { code: string; message: string; retryable?: boolean; edge_index?: number; node_id?: string; path?: string }
 export type Published = { id: string; number: number; draft_revision: number }
 export type Validated = { valid: boolean; revision: number; order: string[] }
+
+export type RunReceipt = {
+  run_id: string
+  workflow_version_id: string
+  status: string
+  mode: string
+  input_digest: string
+  created_at: string
+}
+export type Run = RunReceipt & {
+  number: number
+  dispatch: string
+  dry_run: boolean
+  replay_of: string | null
+  error_code: string | null
+  warnings: string[]
+  graph: Graph
+  snapshot: Record<string, unknown>
+}
+export type RunEvent = {
+  sequence: number
+  kind: string
+  status: string
+  node_id: string | null
+  error_code: string | null
+  warnings: string[]
+  created_at: string
+}
+export type RunStep = {
+  ordinal: number
+  node_id: string
+  status: string
+  input_digest: string
+  port: string | null
+  output_ref: string | null
+  output: unknown
+  warnings: string[]
+  error_code: string | null
+  created_at: string
+  narrative: string | null
+  usage: Record<string, number | null>
+}
+export type RunAttempt = {
+  ordinal: number
+  number: number
+  node_id: string
+  input_digest: string
+  status: string
+  error_code: string | null
+  started_at: string
+  heartbeat_at: string
+  lease_until: string
+  deadline_at: string
+  finished_at: string | null
+}
+export type InboxBrief = { brief: { tasks: { title: string; source_url: string }[]; events: { title: string; source_url: string }[] } }
+export type VersionComparison = {
+  execution_changed: boolean
+  contracts_changed: boolean
+  nodes_added: string[]
+  nodes_removed: string[]
+  nodes_changed: string[]
+  edges_added: [string, string][]
+  edges_removed: [string, string][]
+  layout_changed: boolean
+}

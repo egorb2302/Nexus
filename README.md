@@ -59,6 +59,12 @@ Stop the editor and database while keeping the data volume.
 docker compose -f compose.yaml -f compose.editor.yaml --profile api stop
 ```
 
+## Inspect a run
+
+Publish **Daily briefing**, open **Run Inspector**, select a published version and click **Dry run**. Select **Compose brief** to inspect the output, expand the source behind a task and check the recorded attempt. **Run events** follows the two branches through the merge. Closing the tab leaves execution running on the API.
+
+**Replay** starts a separate dry run from the original version and synthetic inputs. It links back to the original and leaves the inbox untouched. Connected inputs and live models are excluded. Publish a second version after editing **Filter waiting**, then select **Compare versions** to see how the graph changed.
+
 ## What runs locally
 
 | Component | Role |
@@ -85,4 +91,4 @@ npm --prefix web run test:browser
 
 - [Russian guide](README.ru.md) covers the individual demos, API calls, queue setup and scheduling.
 - [Project specification](SPEC.md) describes the longer-term plan in Russian.
-- [Editor walkthrough](learning/N10/index.md) and [verification notes](learning/N10/review.md) cover the latest local milestone.
+- [Editor walkthrough](learning/N10/index.md) and [Run Inspector exercise](learning/N11/index.md) cover the local interface.

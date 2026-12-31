@@ -173,3 +173,11 @@ Owner selected decision A, the drafting table. Use React Flow with the versioned
 One editor publication key per workflow and revision prevents duplicate versions after a lost response and reload. Preserve large integer properties through BigInt and raw JSON number tokens. Refuse lossy edits if the runtime lacks exact token support. The optional compose.editor.yaml mounts a built web/dist read-only at the same origin. Serving /editor/ and the root redirect are conditional on index.html at API startup.
 
 Open the last selected workflow for the tab, then the last selected workflow on the device. Fall back to the latest draft. In an empty workspace show a synthetic, unsaved Daily briefing with all nine nodes. New phone examples use a vertical layout. Persist graph coordinates but leave viewport, selection and local history out of the workflow. Recover a lost create receipt with the same command key before saving newer copy edits. Browser and API checks use a disposable Compose stack. See learning/N10/review.md for evidence and outstanding visual checks. No external publication, scheduling, model invocation or Inbox delivery is triggered by editing.
+
+## N11 · Run Inspector
+
+Use the existing same-origin event route for both JSON and SSE. SSE resumes strictly after the greater of the query cursor and Last-Event-ID. Read a fresh authorized batch per poll, release the connection before waiting and end explicitly after a terminal batch. The browser tracks sequence numbers within each run. Closing a viewer never cancels work.
+
+The preview and replay commands persist receipts before execution. On startup and every ten seconds the API looks for unfinished manual dry runs created by these commands. A row lock serializes each step with retries and cancellation. Ordinary manual runs remain operator-controlled. The inspector records start and finish events together per completed manual step. Worker leases and retries still come from the queue's attempts table.
+
+Replay pins the original workflow version and uses the verified synthetic snapshot, including recorded faults. Strip local delivery, add replay_of and recompute the input digest. Pre-model synthetic snapshots use the original recorded evaluator. Reject connected inputs, revoked sources and live profiles. Keep this boundary until separate approval and effect controls exist.
