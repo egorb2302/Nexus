@@ -84,7 +84,31 @@ export type RunAttempt = {
   deadline_at: string
   finished_at: string | null
 }
-export type InboxBrief = { brief: { tasks: { title: string; source_url: string }[]; events: { title: string; source_url: string }[] } }
+export type InboxBrief = {
+  dataset: string
+  narrative: string | null
+  brief: { as_of: string; tasks: InboxSource[]; events: InboxSource[] }
+}
+export type InboxSource = { title: string; source_url: string }
+export type ApprovalField = "recipient" | "text"
+export type ApprovalPayload = Record<ApprovalField, string>
+export type ApprovalDecision = "approve" | "return" | "reject"
+export type Approval = ApprovalPayload & {
+  id: string
+  run_id: string
+  node_id: string
+  version_id: string
+  revision: number
+  previous_id: string | null
+  status: "pending" | "approved" | "returned" | "rejected" | "expired" | "superseded" | "simulated"
+  initiator: string
+  payload_hash: string
+  created_at: string
+  expires_at: string
+  decided_at: string | null
+  simulated_at: string | null
+  changed_fields: ApprovalField[]
+}
 export type VersionComparison = {
   execution_changed: boolean
   contracts_changed: boolean

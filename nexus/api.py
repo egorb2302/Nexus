@@ -16,6 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
+from . import approvals
 from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
@@ -45,8 +46,10 @@ from .revisions import (
     Command,
     ConnectSource,
     CreateWorkflow,
+    DemoRef,
     Document,
     Publish,
+    SampleDay,
     SaveDraft,
     StartRun,
 )
@@ -166,6 +169,11 @@ async def body_error(request: Request, error: RequestValidationError) -> JSONRes
         "version_id",
         "other_id",
         "run_id",
+        "recipient",
+        "text",
+        "decision",
+        "previous_id",
+        "payload_hash",
     }
     path = ".".join(str(key) for key in loc if isinstance(key, int) or key in allowed)
     data = error.body
@@ -461,10 +469,12 @@ def resume_previews() -> None:
         pending = connection.scalars(
             text("""SELECT r.run_id FROM runs r JOIN run_inputs i USING (workspace_id, run_id)
                     WHERE r.workspace_id=:space AND r.dispatch='manual'
-                      AND r.status IN ('queued','running') AND i.mode='dry_run'
+                      AND r.status IN ('queued','running')
                       AND EXISTS (
                           SELECT FROM commands c WHERE c.workspace_id=r.workspace_id
-                          AND (c.operation LIKE 'preview:%' OR c.operation LIKE 'replay:%')
+                          AND ((i.mode='dry_run' AND
+                                (c.operation LIKE 'preview:%' OR c.operation LIKE 'replay:%'))
+                               OR (i.mode='local' AND c.operation LIKE 'sample-inbox:%'))
                           AND c.response->>'run_id'=r.run_id::text
                       ) ORDER BY i.created_at LIMIT 30"""),
             {"space": store.workspace},
@@ -493,6 +503,22 @@ def dry_run(version_id: UUID, body: Command, store: Storage, tasks: BackgroundTa
 @router.post("/runs/{run_id}/replay", status_code=202, response_model=RunReceipt)
 def replay(run_id: UUID, body: Command, store: Storage, tasks: BackgroundTasks) -> Document:
     receipt = store.once(f"replay:{run_id}", body, lambda: store.replay(run_id))
+    tasks.add_task(finish_preview, UUID(str(receipt["run_id"])))
+    return receipt
+
+
+@router.post("/versions/{version_id}/sample-inbox", status_code=202, response_model=RunReceipt)
+def sample_inbox(
+    version_id: UUID, body: SampleDay, store: Storage, tasks: BackgroundTasks
+) -> Document:
+    sample = StartRun(
+        idempotency_key=body.idempotency_key,
+        mode="local",
+        input_refs=[DemoRef(dataset="synthetic-2026-W02-v1", day=body.day)],
+    )
+    receipt = store.once(
+        f"sample-inbox:{version_id}", body, lambda: store.start(version_id, sample)
+    )
     tasks.add_task(finish_preview, UUID(str(receipt["run_id"])))
     return receipt
 
@@ -617,6 +643,28 @@ def list_briefs(
 @router.get("/inbox/{run_id}/{node_id}", response_model=DailyBrief)
 def read_brief(run_id: UUID, node_id: Identifier, store: Storage) -> Document:
     return local_inbox.detail(store, run_id, node_id)
+
+
+@router.get("/inbox/{run_id}/{node_id}/approvals", response_model=list[approvals.Approval])
+def approval_history(run_id: UUID, node_id: Identifier, store: Storage) -> list[Document]:
+    return approvals.history(store, run_id, node_id)
+
+
+@router.post("/inbox/{run_id}/{node_id}/approvals", response_model=approvals.Approval)
+def propose(
+    run_id: UUID, node_id: Identifier, body: approvals.Proposal, store: Storage
+) -> Document:
+    return approvals.create(store, run_id, node_id, body)
+
+
+@router.post("/approvals/{approval_id}/decision", response_model=approvals.Approval)
+def decide(approval_id: UUID, body: approvals.Decision, store: Storage) -> Document:
+    return approvals.decide(store, approval_id, body)
+
+
+@router.post("/approvals/{approval_id}/simulate", response_model=approvals.Approval)
+def simulate(approval_id: UUID, body: approvals.Confirmation, store: Storage) -> Document:
+    return approvals.simulate(store, approval_id, body)
 
 
 @router.get("/inbox/{run_id}/{node_id}/{kind}/{index}")

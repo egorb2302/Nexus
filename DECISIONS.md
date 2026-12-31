@@ -181,3 +181,13 @@ Use the existing same-origin event route for both JSON and SSE. SSE resumes stri
 The preview and replay commands persist receipts before execution. On startup and every ten seconds the API looks for unfinished manual dry runs created by these commands. A row lock serializes each step with retries and cancellation. Ordinary manual runs remain operator-controlled. The inspector records start and finish events together per completed manual step. Worker leases and retries still come from the queue's attempts table.
 
 Replay pins the original workflow version and uses the verified synthetic snapshot, including recorded faults. Strip local delivery, add replay_of and recompute the input digest. Pre-model synthetic snapshots use the original recorded evaluator. Reject connected inputs, revoked sources and live profiles. Keep this boundary until separate approval and effect controls exist.
+
+## N12 · Inbox approval and pilot
+
+The optional approval belongs to a saved Inbox item. The original run keeps its completed status. The pending proposal holds the waiting state without reserving a worker. Dry runs and replay cannot create approval requests. Sample Inbox commands save synthetic data explicitly, use recorded model replies and resume unfinished steps through the same receipt-based recovery path as N11.
+
+The personal owner may approve, return for edits or reject. Each proposal binds the original run, node, saved item, published version, grant, recipient and exact text. The 24-hour interval starts at submission. A new revision supersedes a pending or approved revision. The simulator locks the Inbox item and rechecks authorization, payload, grant, state and deadline before recording one simulated effect. No external transport or credentials exist for this action. Receipt rows contain IDs only. Deleting the underlying item removes proposal content, retaining a status-only audit trail.
+
+Migration 0009 blocks downgrade with outstanding sample work, decision history or missing permissions. Stop API and workers before schema maintenance. In this single-owner local deployment the grant is workspace-scoped. Team identity and external delivery remain out of scope.
+
+Keep the seven synthetic schedule checks separate from the owner pilot. The local CSV report accepts planned dates without outcomes. Count missed slots and report unknown costs explicitly. Agree on seven slots, usefulness criteria and a second workflow before a real pilot. See learning/N12/index.md.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { Activity, GitCompare, Play, X } from "lucide-react"
-import { api } from "./api"
+import { GitCompare, Inbox, Play, X } from "lucide-react"
+import { api, RequestFailure } from "./api"
 import type { Published, Run, VersionComparison } from "./contracts"
 import { titleFor } from "./icons"
 import { formatDate, RunDetails } from "./RunDetails"
@@ -12,6 +12,8 @@ function VersionOptions({ versions }: { versions: Published[] }) {
     Version {version.number} · Draft rev {version.draft_revision}
   </option>)
 }
+
+const sampleDays = Array.from({ length: 7 }, (_, index) => "2026-01-" + String(index + 5).padStart(2, "0"))
 
 function VersionCompare({ versions }: { versions: Published[] }) {
   const [from, setFrom] = useState(versions[1]?.id ?? "")
@@ -68,10 +70,13 @@ export function RunInspector({ workflow, name, close }: { workflow?: string; nam
   const [versions, setVersions] = useState<Published[]>()
   const [runs, setRuns] = useState<Run[]>()
   const [version, setVersion] = useState("")
+  const [sampleDay, setSampleDay] = useState(sampleDays[1])
   const [selected, setSelected] = useState("")
   const [loadError, setLoadError] = useState("")
   const [actionError, setActionError] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [command, setCommand] = useState<"dry-run" | "replay" | "sample-inbox">()
+  const runningCommand = useRef(false)
+  const busy = command !== undefined
   const [comparing, setComparing] = useState(false)
   const [reload, setReload] = useState(0)
   const preference = "nexus.lastRun." + workflow
@@ -106,21 +111,27 @@ export function RunInspector({ workflow, name, close }: { workflow?: string; nam
     })
   }
 
-  async function launch(action: "dry-run" | "replay") {
-    const target = action === "dry-run" ? version : selected
-    if (!target || busy) return
-    const keyName = "nexus.runCommand." + action + "." + target
+  async function launch(action: NonNullable<typeof command>) {
+    const target = action === "replay" ? selected : version
+    if (!target || runningCommand.current) return
+    const keyName = "nexus.runCommand." + action + "." + target + (action === "sample-inbox" ? "." + sampleDay : "")
     const key = sessionStorage.getItem(keyName) ?? crypto.randomUUID()
     sessionStorage.setItem(keyName, key)
-    setBusy(true)
+    runningCommand.current = true
+    setCommand(action)
     setActionError("")
     try {
-      const receipt = await (action === "dry-run" ? api.dryRun(target, key) : api.replay(target, key))
+      const receipt = await (action === "sample-inbox" ? api.sampleInbox(target, sampleDay, key) :
+        action === "dry-run" ? api.dryRun(target, key) : api.replay(target, key))
       sessionStorage.removeItem(keyName)
       choose(receipt.run_id)
     } catch (problem) {
+      if (problem instanceof RequestFailure && problem.status && problem.status < 500) sessionStorage.removeItem(keyName)
       setActionError(asProblem(problem).message)
-    } finally { setBusy(false) }
+    } finally {
+      runningCommand.current = false
+      setCommand(undefined)
+    }
   }
 
   return <dialog className="run-inspector" ref={dialog} onClose={close} aria-labelledby="run-inspector-title">
@@ -137,7 +148,7 @@ export function RunInspector({ workflow, name, close }: { workflow?: string; nam
       {versions?.length === 0 && <p className="run-message">Publish this workflow to run it</p>}
       {!!versions?.length && <>
         <div className="run-controls">
-          <label>Dry run version<select disabled={busy} value={version} onChange={event => {
+          <label>Published version<select disabled={busy} value={version} onChange={event => {
             setVersion(event.target.value)
             setActionError("")
           }}><VersionOptions versions={versions} /></select></label>
@@ -146,7 +157,19 @@ export function RunInspector({ workflow, name, close }: { workflow?: string; nam
         </div>
         {comparing && <VersionCompare versions={versions} />}
       </>}
-      {busy && <p className="run-message" role="status">Starting run</p>}
+      {(!workflow || versions) && <section className="sample-inbox" aria-label="Sample Inbox">
+        <div><h3>Sample Inbox</h3><p>Run the selected version with synthetic data and save the result to your local Inbox</p></div>
+        <div className="run-controls">
+          <label>Sample date<select disabled={busy || !version} value={sampleDay} onChange={event => {
+            setSampleDay(event.target.value)
+            setActionError("")
+          }}>
+            {sampleDays.map(day => <option value={day} key={day}>January {Number(day.slice(-2))}, 2026</option>)}
+          </select></label>
+          <button onClick={() => void launch("sample-inbox")} disabled={busy || !version}><Inbox size={17} />Create sample Inbox run</button>
+        </div>
+      </section>}
+      {busy && <p className="run-message" role="status">{command === "sample-inbox" ? "Starting sample Inbox run" : "Starting run"}</p>}
       {actionError && <p className="run-message" role="alert">{actionError}</p>}
       {!!runs?.length && <label className="run-history">Run history
         <select value={selected} disabled={busy} onChange={event => choose(event.target.value)}>

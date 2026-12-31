@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { Link2 } from "lucide-react"
 import { api } from "./api"
+import { isSampleInboxRun } from "./approval-records"
 import type { InboxBrief, Run, RunAttempt, RunEvent, RunStep } from "./contracts"
 import { StepIcon, titleFor } from "./icons"
+import { InboxApproval } from "./InboxApproval"
 import { isActive, mergeEvent, outputSources, pinnedSources, readEvent } from "./run-records"
 import { asProblem } from "./session"
 
@@ -154,6 +156,9 @@ export function RunDetails({ id, onRun, selectRun, replay, busy }: {
   const latest = events.findLast(event => event.node_id == null)
   const status = run && !isActive(run.status) ? run.status : latest?.status ?? run?.status
   const rows = new Map(details?.steps.map(step => [step.node_id, step]))
+  const inboxNodes = run && isSampleInboxRun(run) && ["succeeded", "partial"].includes(run.status)
+    ? run.graph.nodes.filter(item => item.type === "inbox" && rows.get(item.id)?.status === "succeeded").map(item => item.id)
+    : []
   const node = run?.graph.nodes.find(item => item.id === (selected || details?.steps[0]?.node_id || run.graph.nodes[0]?.id))
   const step = node ? rows.get(node.id) : undefined
   const attempts = details?.attempts.filter(attempt => attempt.node_id === node?.id) ?? []
@@ -180,6 +185,7 @@ export function RunDetails({ id, onRun, selectRun, replay, busy }: {
         {run.error_code && <p className="run-error">{titleFor(run.error_code)}</p>}
         {run.warnings.map(warning => <p key={warning} className="run-error">{warning}</p>)}
       </div>
+      {inboxNodes.length > 0 && <InboxApproval runId={id} nodes={inboxNodes} version={run.number} />}
       <div className="run-step-grid">
         <section className="run-steps" aria-label="Steps">
           <h3>Steps</h3>

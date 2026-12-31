@@ -142,6 +142,63 @@ div.run-message { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 
 .run-timeline li time { font: 12px/1.8 Consolas, monospace; color: #485e4e; }
 .run-timeline li small { display: block; }
 
+.sample-inbox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px 18px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+.sample-inbox h3 { margin-bottom: 4px; }
+.sample-inbox .run-controls { padding: 0; }
+.sample-inbox .run-controls label { flex: 1 1 136px; }
+.sample-inbox .run-controls button { border-color: var(--ink); }
+.inbox-approval { padding: 14px 0; border-bottom: 1px solid var(--ink); }
+.approval-heading, .approval-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px 14px;
+}
+.approval-heading h3 { display: flex; align-items: center; gap: 8px; }
+.approval-heading button[aria-expanded="true"] { background: #e9f49b; border-color: var(--ink); }
+.approval-review { border-left: 2px solid #879961; margin-top: 13px; padding: 0 0 0 13px; }
+.approval-review > h4 { padding-bottom: 3px; }
+.approval-note { color: #485e4e; font-size: 13px; }
+.approval-picker { display: grid; gap: 4px; margin-top: 12px; }
+.approval-source { border-top: 1px solid var(--rule); padding: 8px 0 4px; margin-top: 10px; }
+.approval-meta { align-items: start; padding: 0 0 8px; }
+.approval-meta .run-status { margin-top: 6px; }
+.approval-meta .run-status[data-status="pending"] { background: var(--lime); }
+.approval-meta .run-status[data-status="expired"], .approval-meta .run-status[data-status="rejected"] { color: #82341e; }
+.approval-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.approval-decisions { display: flex; gap: 8px; flex-basis: 100%; }
+.proposal-form { display: grid; gap: 9px; margin-top: 8px; }
+.run-inspector .proposal-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.proposal-form input, .proposal-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  background: #fcf8ee;
+  font: normal 14px/1.45 var(--sans);
+}
+.proposal-form textarea { resize: vertical; }
+.proposal-form input:focus-visible, .proposal-form textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.proposal-diff { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.proposal-field { margin-top: 8px; }
+.proposal-field > small { margin-left: 8px; color: #485e4e; }
+.proposal-values { display: grid; gap: 6px; }
+.proposal-values[data-compare="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
+.proposal-values h5 { margin: 3px 0 0; font-size: 12px; font-weight: 400; }
+.proposal-values pre { margin-top: 2px; font-size: 13px; }
+.proposal-values mark { color: inherit; background: #dfedab; }
+.proposal-values [data-side="before"] mark { background: #f0d7c6; }
+
 @media (max-width: 660px) {
   .title-actions { gap: 4px; }
   .run-inspector-open { width: 38px; padding: 0; }
@@ -153,6 +210,18 @@ div.run-message { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 
   .run-steps ol { display: none; }
   .run-step-picker { display: block; width: 100%; min-width: 0; }
   .run-step-detail { padding: 0 0 12px; }
+  .sample-inbox { grid-template-columns: 1fr; }
+  .sample-inbox .run-controls { align-items: stretch; }
+  .proposal-values[data-compare="true"] { grid-template-columns: minmax(0, 1fr); }
+  .approval-meta .run-definitions { width: 100%; }
+  .approval-meta .run-definitions div { grid-template-columns: 61px minmax(0, 1fr); }
+  .approval-decisions { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 4px; }
+  .inbox-approval .approval-decisions button { min-width: 0; white-space: normal; font-size: 13px; padding: 5px 2px; }
+  .inbox-approval .approval-decisions button.accent { white-space: nowrap; padding-inline: 2px; }
+  .approval-heading button[aria-expanded="true"] { font-size: 12px; padding-inline: 5px; }
+  .approval-meta { gap: 2px; }
+  .approval-meta .run-status { margin-top: 2px; }
+  .approval-source { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .run-inspector[open] { animation: none; }

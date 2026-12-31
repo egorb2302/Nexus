@@ -25,6 +25,10 @@ class Command(Contract):
     idempotency_key: Key
 
 
+class SampleDay(Command):
+    day: str = Field(default="2026-01-06", pattern=r"^2026-01-(0[5-9]|1[01])$")
+
+
 class CreateWorkflow(Command):
     name: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f]+$")
     graph: Graph

@@ -65,6 +65,14 @@ Publish **Daily briefing**, open **Run Inspector**, select a published version a
 
 **Replay** starts a separate dry run from the original version and synthetic inputs. It links back to the original and leaves the inbox untouched. Connected inputs and live models are excluded. Publish a second version after editing **Filter waiting**, then select **Compare versions** to see how the graph changed.
 
+## Review a simulated delivery
+
+Publish **Daily briefing** and open **Run Inspector**. Under **Sample Inbox**, pick a date from January 5–11, 2026 and choose **Create sample Inbox run**. This explicitly saves a synthetic briefing locally. Select **Review Inbox item**, then **Create proposal**.
+
+Review the exact recipient and message, including spaces, tabs and line breaks. **Submit for approval** starts a 24-hour window for this revision. **Approve** enables a separate **Simulate send** action. It records a local receipt once. No external transport is configured. Editing the recipient or message requires a fresh decision. **Return for edits** allows revision and **Reject** preserves the original briefing.
+
+The [seven-day rehearsal and pilot sheet](learning/N12/index.md) keep synthetic results separate from the owner's actual usefulness ratings. The personal pilot has not started.
+
 ## What runs locally
 
 | Component | Role |

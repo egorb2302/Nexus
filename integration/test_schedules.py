@@ -142,6 +142,63 @@ def test_api_and_version_pin(clock: list[str], monkeypatch: pytest.MonkeyPatch) 
     check_guard("0008", "Cannot remove schedules")
 
 
+def test_seven_scheduled_briefs_without_external_effects(clock: list[str]) -> None:
+    clock[0] = "2026-01-05T08:30:00Z"
+    schedule = new(weekdays=list(range(1, 8)))
+    tasks = [[], ["A"], ["B", "D"], ["D"], [], ["E"], []]
+    ids = set()
+    for day, expected in enumerate(tasks, start=5):
+        date = f"2026-01-{day:02d}"
+        clock[0] = f"{date}T09:00:02Z"
+        assert tick()
+        assert not tick()
+        occurrence = history(schedule)[0]
+        assert occurrence["reason"] == "scheduled"
+        run = occurrence["run_id"]
+        ids.add(run)
+        path = f"runs/{run}"
+        for _ in range(9):
+            message = str(pending(path))
+            deliver(message)
+            deliver(message)
+        assert call(path)["status"] == "succeeded"
+        assert len(request(f"{path}/attempts").json()) == 9
+        usage = call(f"{path}/usage")["totals"]
+        assert usage["provider_calls"] == usage["cost_estimate_micros"] == 0
+        (saved,) = request(f"{path}/inbox").json()
+        key = f"inbox/{run}/{saved['node_id']}"
+        brief = call(key)["brief"]
+        assert brief["as_of"] == f"{date}T09:00:00Z"
+        assert [item["source_ref"]["item_id"] for item in brief["tasks"]] == expected
+        assert len(brief["events"]) == int(day < 10)
+        assert request(f"{key}/approvals").json() == []
+    assert len(history(schedule)) == len(ids) == 7
+
+
+def test_sample_inbox_is_explicit_and_idempotent(clock: list[str]) -> None:
+    published = version()
+    route = f"versions/{published['id']}/sample-inbox"
+    data = {"idempotency_key": "sample"}
+    receipt = request(route, data, 202).json()
+    assert request(route, data, 202).json() == receipt
+    request(route, {**data, "day": "2026-01-07"}, 409)
+    invalid: list[Document] = [
+        {"day": "2026-01-12"},
+        {"model": {"profile": "live"}},
+        {"day": "2026-01-04"},
+    ]
+    for extra in invalid:
+        request(route, {**data, **extra}, 422)
+    run = receipt["run_id"]
+    assert receipt["mode"] == "local"
+    (saved,) = request(f"runs/{run}/inbox").json()
+    assert saved["brief"]["as_of"] == "2026-01-06T09:00:00Z"
+    assert request(f"inbox/{run}/save/approvals").json() == []
+    copy = request(f"runs/{run}/replay", data, 202).json()
+    assert request(f"runs/{copy['run_id']}/inbox").json() == []
+    assert request(f"runs/{run}/inbox").json() == [saved]
+
+
 def test_two_planners_and_rollback(clock: list[str]) -> None:
     schedule = new()
     clock[0] = "2026-01-06T09:00:02Z"

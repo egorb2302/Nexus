@@ -1,14 +1,16 @@
 import type {
-  Catalog, Draft, InboxBrief, Problem, Published, Run, RunAttempt, RunReceipt, RunStep,
+  Approval, ApprovalDecision, ApprovalPayload, Catalog, Draft, InboxBrief, Problem, Published, Run, RunAttempt, RunReceipt, RunStep,
   Snapshot, Source, Validated, VersionComparison, Workflow,
 } from "./contracts.ts"
 
 export class RequestFailure extends Error {
   readonly problem: Problem
+  readonly status?: number
 
-  constructor(problem: Problem) {
+  constructor(problem: Problem, status?: number) {
     super(problem.message)
     this.problem = problem
+    this.status = status
   }
 }
 
@@ -44,13 +46,15 @@ async function request<T>(path: string, method = "GET", data?: object): Promise<
     body: data ? encode(data) : undefined,
   })
   const value = decode(await response.text())
-  if (!response.ok) throw new RequestFailure(value)
+  if (!response.ok) throw new RequestFailure(value, response.status)
   return value
 }
 
 const route = (id: string) => "workflows/" + encodeURIComponent(id)
 const runRoute = (id: string) => "runs/" + encodeURIComponent(id)
 const versionRoute = (id: string) => "versions/" + encodeURIComponent(id)
+const inboxRoute = (id: string, node: string) => "inbox/" + encodeURIComponent(id) + "/" + encodeURIComponent(node)
+const approvalRoute = (id: string) => "approvals/" + encodeURIComponent(id)
 
 export const api = {
   catalog: () => request<Catalog>("node-types"),
@@ -78,7 +82,20 @@ export const api = {
   attempts: (id: string) => request<RunAttempt[]>(runRoute(id) + "/attempts"),
   runEvents: (id: string, after: number) => new EventSource("/api/v1/" + runRoute(id) + "/events?after=" + after),
   dryRun: (id: string, key: string) => request<RunReceipt>(versionRoute(id) + "/dry-run", "POST", { idempotency_key: key }),
+  sampleInbox: (id: string, day: string, key: string) =>
+    request<RunReceipt>(versionRoute(id) + "/sample-inbox", "POST", { day, idempotency_key: key }),
   replay: (id: string, key: string) => request<RunReceipt>(runRoute(id) + "/replay", "POST", { idempotency_key: key }),
   compare: (from: string, to: string) => request<VersionComparison>(versionRoute(from) + "/compare/" + encodeURIComponent(to)),
-  brief: (id: string, node: string) => request<InboxBrief>("inbox/" + encodeURIComponent(id) + "/" + encodeURIComponent(node)),
+  brief: (id: string, node: string) => request<InboxBrief>(inboxRoute(id, node)),
+  approvals: (id: string, node: string) => request<Approval[]>(inboxRoute(id, node) + "/approvals"),
+  proposeApproval: (id: string, node: string, payload: ApprovalPayload, previous: string | null, key: string) =>
+    request<Approval>(inboxRoute(id, node) + "/approvals", "POST", { ...payload, previous_id: previous, idempotency_key: key }),
+  decideApproval: (approval: Approval, decision: ApprovalDecision, key: string) =>
+    request<Approval>(approvalRoute(approval.id) + "/decision", "POST", {
+      decision, payload_hash: approval.payload_hash, idempotency_key: key,
+    }),
+  simulateApproval: (approval: Approval, key: string) =>
+    request<Approval>(approvalRoute(approval.id) + "/simulate", "POST", {
+      payload_hash: approval.payload_hash, idempotency_key: key,
+    }),
 }
