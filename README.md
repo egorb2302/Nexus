@@ -2,9 +2,19 @@
 
 Nexus is a local-first workflow editor and automation engine for personal routines. Its first workflow turns notes and calendar events into a morning briefing with overdue follow-ups and the day’s meetings.
 
-Build a graph in the browser, validate its connections, and publish an immutable version. The engine can run that version on a schedule and save the result to a local inbox.
+Build a graph in the browser, validate its connections, and publish an immutable version. The engine can run that version on a schedule and save the result to a local inbox. The examples use synthetic data and recorded model responses. No API key is required.
 
 [Подробная инструкция на русском](README.ru.md) · [Example workflow](examples/daily.json) · [Design decisions](DECISIONS.md)
+
+| What you can try | Where to start |
+| --- | --- |
+| Run a morning briefing with Python alone | [One-command demo](#try-a-briefing-in-one-command) |
+| Edit a workflow, inspect a run and replay it safely | [Visual editor](#open-the-visual-editor) · [Run Inspector](#inspect-a-run) |
+| Review the exact message and recipient before simulating delivery | [Inbox approvals](#review-a-simulated-delivery) |
+| Import Daily Standup or export a workflow without local connections | [Portable templates](#portable-workflows-and-daily-standup) |
+| Search a collection with citations and draft a job application | [Knowledge API and Career Monitor demo](#knowledge-collections-and-career-monitor) |
+
+Nexus currently runs locally for one owner. Delivery is simulated. Career Monitor produces drafts and never submits applications.
 
 ## Try a briefing in one command
 
@@ -81,6 +91,7 @@ The [seven-day rehearsal and pilot sheet](learning/N12/index.md) keep synthetic 
 | --- | --- |
 | React, TypeScript, React Flow | Graph editing, keyboard controls, undo and redo, autosave, conflict recovery |
 | Python, FastAPI, PostgreSQL | Node contracts, graph validation, draft revisions, published versions, execution records and inbox items |
+| PostgreSQL full-text search and pgvector | Collection-scoped retrieval, revisioned citations and local similarity scoring |
 | Celery and Redis | Optional background execution and recovery after worker interruptions |
 | Model adapters | Recorded responses by default, structured output checks, retries, fallback and per-run budgets |
 
