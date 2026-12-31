@@ -10,6 +10,8 @@ export type Graph = { schemaVersion: number; nodes: Step[]; edges: Link[] }
 export type Snapshot = { graph: Graph; layout: Record<string, Position> }
 export type Workflow = { id: string; name: string; revision: number }
 export type Draft = Workflow & Snapshot
+export type TemplateSlot = { id: string; kind: "notes" | "calendar"; required: boolean }
+export type WorkflowTemplate = Snapshot & { version: number; slots: TemplateSlot[] }
 export type Port = { name: string; data_type: string }
 export type Property = { type: string; const?: string; exclusiveMinimum?: number }
 export type NodeSpec = {
@@ -87,9 +89,10 @@ export type RunAttempt = {
 export type InboxBrief = {
   dataset: string
   narrative: string | null
-  brief: { as_of: string; tasks: InboxSource[]; events: InboxSource[] }
+  brief: { as_of: string; tasks: InboxTask[]; events: InboxSource[] }
 }
 export type InboxSource = { title: string; source_url: string }
+export type InboxTask = InboxSource & { status: "done" | "waiting" | "open" }
 export type ApprovalField = "recipient" | "text"
 export type ApprovalPayload = Record<ApprovalField, string>
 export type ApprovalDecision = "approve" | "return" | "reject"

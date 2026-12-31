@@ -16,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
-from . import approvals
+from . import approvals, templates
 from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
@@ -174,6 +174,9 @@ async def body_error(request: Request, error: RequestValidationError) -> JSONRes
         "decision",
         "previous_id",
         "payload_hash",
+        "template",
+        "bindings",
+        "slots",
     }
     path = ".".join(str(key) for key in loc if isinstance(key, int) or key in allowed)
     data = error.body
@@ -388,6 +391,30 @@ def publish(workflow_id: UUID, body: Publish, store: Storage) -> Document:
     return store.once(
         f"publish:{workflow_id}", body, lambda: store.publish(workflow_id, body, catalog_data)
     )
+
+
+@router.get("/templates/standup", response_model=templates.Template)
+def standup_template(request: Request) -> Document:
+    require_local(request)
+    graph = Graph.model_validate_json(Path(__file__).with_name("standup.json").read_bytes())
+    layout = {node.id: {"x": index * 222, "y": 0} for index, node in enumerate(graph.nodes)}
+    return templates.pack(graph, layout)
+
+
+@router.get("/versions/{version_id}/template", response_model=templates.Template)
+def export_template(version_id: UUID, store: Storage) -> Document:
+    return templates.export_template(store, version_id)
+
+
+@router.post("/templates/preview", response_model=templates.Template)
+def preview_template(body: templates.PreviewTemplate, request: Request) -> Document:
+    require_local(request)
+    return templates.preview_template(body)
+
+
+@router.post("/templates/install", status_code=201, response_model=Draft)
+def install_template(body: templates.InstallTemplate, store: Storage) -> Document:
+    return templates.install_template(store, body)
 
 
 @router.get("/workflows/{workflow_id}/versions", response_model=list[Publication])

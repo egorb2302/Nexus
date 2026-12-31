@@ -1,7 +1,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from .contracts import Graph, Node
@@ -92,6 +92,45 @@ def extract(notes: list[Document], limit: int, *, connected: bool = False) -> li
     return tasks
 
 
+def standup(notes: list[Document], now: datetime) -> list[Document]:
+    facts = []
+    for note in unique(notes):
+        if datetime.fromisoformat(note["waiting_since"]) > now:
+            continue
+        headline = note["text"].splitlines()[0].lstrip("# ").strip()
+        label, separator, value = headline.partition(":")
+        status = note["status"]
+        if status == "waiting" and label.casefold() == "plan" and separator:
+            status = "open"
+        if (
+            separator
+            and label.casefold() == {"done": "done", "waiting": "blocker", "open": "plan"}[status]
+        ):
+            headline = value.strip()
+        if status == "done":
+            stamp, _, headline = headline.partition(" ")
+            try:
+                completed = datetime.fromisoformat(stamp)
+            except ValueError:
+                continue
+            if completed.tzinfo is None or not now - timedelta(days=1) < completed <= now:
+                continue
+            headline = headline.strip()
+        if not headline:
+            continue
+        facts.append(
+            {
+                "source_ref": note["source_ref"],
+                "title": headline,
+                "status": status,
+                "waiting_since": note["waiting_since"] if status == "waiting" else None,
+                "confidence_basis": "explicit_plan" if status == "open" else "explicit_status",
+            }
+        )
+    order = {"done": 0, "waiting": 1, "open": 2}
+    return sorted(facts, key=lambda fact: order[fact["status"]])
+
+
 def priority(task: Document) -> tuple[Any, ...]:
     ref = task["source_ref"]
     return (
@@ -149,6 +188,12 @@ def handle(node: Node, inputs: Document, snapshot: Document, run_id: str) -> tup
             return "input", {"tasks": inputs["tasks"], "events": inputs["events"]}
         case "deduplicate":
             return "input", {key: unique(items) for key, items in inputs["input"].items()}
+        case "standup":
+            return "brief", {
+                "as_of": now.isoformat(),
+                "tasks": standup(inputs["notes"], now),
+                "events": [],
+            }
         case "compose_brief":
             data = inputs.get("input", inputs)
             tasks = unique(data["tasks"])

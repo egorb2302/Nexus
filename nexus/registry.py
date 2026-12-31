@@ -148,6 +148,12 @@ TYPES = (
         version=2,
     ),
     NodeType(
+        "standup",
+        c.EmptyConfig,
+        (Port("notes", c.NoteList),),
+        (Port("brief", c.Brief),),
+    ),
+    NodeType(
         "inbox",
         c.EmptyConfig,
         (Port("item", c.Brief),),

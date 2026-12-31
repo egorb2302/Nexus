@@ -6,4 +6,5 @@
 migrations/**/__pycache__/
 !nexus/
 !nexus/*.py
+!nexus/standup.json
 nexus/__pycache__/

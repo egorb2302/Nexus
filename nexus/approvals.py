@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
@@ -127,6 +128,13 @@ def create(store: Store, run: UUID, node: str, body: Proposal) -> Document:
     pin = _lock(store, run, node)
 
     def insert() -> Document:
+        graph = store.version(pin["version"])["graph"]
+        reports = {n["id"] for n in graph["nodes"] if n["type"] == "standup"}
+        if any(
+            edge["to"] == f"{node}.item" and edge["from"].split(".")[0] in reports
+            for edge in graph["edges"]
+        ) and not re.fullmatch(r"[\w.+-]+(?:@[\w.-]+)?", body.recipient):
+            raise StorageError(422, "single_team", "Use one team alias or address")
         latest = (
             store.conn.execute(
                 text("""SELECT id, revision, status FROM approvals

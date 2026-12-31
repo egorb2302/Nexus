@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {"id": "start", "type": "schedule", "version": 1, "config": {}},
+    {"id": "project", "type": "read_notes", "version": 1, "config": {"sourceRef": "demo-notes"}},
+    {"id": "facts", "type": "standup", "version": 1, "config": {}},
+    {"id": "save", "type": "inbox", "version": 1, "config": {}}
+  ],
+  "edges": [
+    {"from": "start.out", "to": "project.trigger"},
+    {"from": "project.notes", "to": "facts.notes"},
+    {"from": "facts.brief", "to": "save.item"}
+  ]
+}

@@ -526,4 +526,10 @@ uv run --locked python scripts/check.py --compose
 
 [Исходная спецификация](SPEC.md) · [Решения и прогресс](DECISIONS.md) · [Разбор N01](learning/N01/index.md) · [Разбор N02](learning/N02/index.md) · [Разбор N03](learning/N03/index.md) · [Разбор N04](learning/N04/index.md) · [Разбор N05](learning/N05/index.md) · [Разбор N06](learning/N06/index.md) · [Разбор N07](learning/N07/index.md) · [Разбор N08](learning/N08/index.md) · [Разбор N09](learning/N09/index.md)
 
+## N13 · Переносимые шаблоны и Standup
+
+Открой **Workflows → Templates → Preview Standup**, оставь **Sample input** и создай черновик. После публикации запусти **Create sample Inbox run** и проверь сообщение для одной команды. Отправка симулируется локально.
+
+**Download JSON** сохраняет граф опубликованной версии, раскладку и требования к источникам. На другой установке выбери **Import JSON** и привяжи свои источники. Импорт создаёт отдельный черновик. [Практика N13](learning/N13/index.md) объясняет формат заметок и проверку переноса.
+
 Проверки проводились только на синтетических данных.

@@ -1,4 +1,4 @@
-import type { ApprovalPayload, InboxBrief, Run } from "./contracts.ts"
+import type { ApprovalPayload, Graph, InboxBrief, Run } from "./contracts.ts"
 
 export function isSampleInboxRun(run: Run) {
   const model = run.snapshot.model as { provider?: string } | undefined
@@ -6,8 +6,26 @@ export function isSampleInboxRun(run: Run) {
     ["synthetic-2026-W02-v1", "synthetic-weekly-v1"].includes(String(run.snapshot.dataset))
 }
 
-export function initialPayload(brief: InboxBrief): ApprovalPayload {
+export function standupItems(graph: Graph) {
+  const steps = new Set(graph.nodes.filter(node => node.type === "standup").map(node => node.id))
+  const inbox = new Set(graph.nodes.filter(node => node.type === "inbox").map(node => node.id))
+  return new Set(graph.edges.flatMap(edge => {
+    const [target, port] = edge.to.split(".")
+    return port === "item" && inbox.has(target) && steps.has(edge.from.split(".")[0]) ? [target] : []
+  }))
+}
+
+export function initialPayload(brief: InboxBrief, standup = false, localDay?: string): ApprovalPayload {
   const { tasks, events, as_of } = brief.brief
+  if (standup) {
+    const groups = [["Done", "done"], ["Blockers", "waiting"], ["Plans", "open"]] as const
+    const blocks = groups.map(([title, status]) => {
+      const entries = tasks.filter(task => task.status === status).map(task => "• " + task.title)
+      return [title, ...(entries.length ? entries : ["None recorded"])].join("\n")
+    })
+    const day = localDay ?? new Date(as_of).toISOString().slice(0, 10)
+    return { recipient: "team@example.test", text: ["Standup · " + day, ...blocks].join("\n\n") }
+  }
   const sections = [
     "Daily briefing · " + as_of.slice(0, 10),
     brief.narrative,

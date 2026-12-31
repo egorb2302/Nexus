@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Link2 } from "lucide-react"
 import { api } from "./api"
-import { isSampleInboxRun } from "./approval-records"
+import { isSampleInboxRun, standupItems } from "./approval-records"
 import type { InboxBrief, Run, RunAttempt, RunEvent, RunStep } from "./contracts"
 import { StepIcon, titleFor } from "./icons"
 import { InboxApproval } from "./InboxApproval"
@@ -156,8 +156,12 @@ export function RunDetails({ id, onRun, selectRun, replay, busy }: {
   const latest = events.findLast(event => event.node_id == null)
   const status = run && !isActive(run.status) ? run.status : latest?.status ?? run?.status
   const rows = new Map(details?.steps.map(step => [step.node_id, step]))
-  const inboxNodes = run && isSampleInboxRun(run) && ["succeeded", "partial"].includes(run.status)
-    ? run.graph.nodes.filter(item => item.type === "inbox" && rows.get(item.id)?.status === "succeeded").map(item => item.id)
+  const standups = run ? standupItems(run.graph) : new Set<string>()
+  const trigger = run?.snapshot.trigger as { local_day?: unknown } | undefined
+  const localDay = typeof trigger?.local_day === "string" ? trigger.local_day : undefined
+  const inboxNodes = run && run.mode === "local" && !run.dry_run && ["succeeded", "partial"].includes(run.status)
+    ? run.graph.nodes.filter(item => item.type === "inbox" && rows.get(item.id)?.status === "succeeded" &&
+      (standups.has(item.id) || isSampleInboxRun(run))).map(item => item.id)
     : []
   const node = run?.graph.nodes.find(item => item.id === (selected || details?.steps[0]?.node_id || run.graph.nodes[0]?.id))
   const step = node ? rows.get(node.id) : undefined
@@ -185,7 +189,8 @@ export function RunDetails({ id, onRun, selectRun, replay, busy }: {
         {run.error_code && <p className="run-error">{titleFor(run.error_code)}</p>}
         {run.warnings.map(warning => <p key={warning} className="run-error">{warning}</p>)}
       </div>
-      {inboxNodes.length > 0 && <InboxApproval runId={id} nodes={inboxNodes} version={run.number} />}
+      {inboxNodes.length > 0 && <InboxApproval runId={id} nodes={inboxNodes} version={run.number}
+        standups={standups} localDay={localDay} />}
       <div className="run-step-grid">
         <section className="run-steps" aria-label="Steps">
           <h3>Steps</h3>

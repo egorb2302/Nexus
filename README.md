@@ -95,6 +95,14 @@ npm --prefix web test
 npm --prefix web run test:browser
 ```
 
+## Portable workflows and Daily Standup
+
+Open **Workflows → Templates → Preview Standup** or import the [example package](examples/standup.template.json). Keep **Sample input**, create a new draft and publish it. In **Run Inspector**, create a sample Inbox run and review the proposed message for one team. Delivery is simulated locally.
+
+Use **Download JSON** on a published version. The v1 package keeps the graph, layout and source requirements. It omits the workflow name, local source IDs, grants, schedules, runs and messages. On another installation choose **Import JSON** (up to 256 KiB), bind the required sources and create a draft. Installation never publishes or activates it.
+
+Standup reads the first line of each authorized project note. A done note needs a dated heading such as `# Done: 2026-01-06T08:00:00Z Published checklist` within the preceding 24 hours. Waiting notes headed `# Plan: …` become plans. Other current waiting notes become blockers. See the [transfer exercise](learning/N13/index.md) for connected runs.
+
 ## Further reading
 
 - [Russian guide](README.ru.md) covers the individual demos, API calls, queue setup and scheduling.

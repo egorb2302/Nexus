@@ -4,10 +4,11 @@ import { Activity, Check, ChevronDown, Menu, Plus, Redo2, Undo2, X } from "lucid
 import daily from "../../examples/daily.json"
 import { api, RequestFailure } from "./api"
 import { Canvas } from "./Canvas"
-import type { Catalog, Graph, Link, NodeSpec, Position, Snapshot, Source, Workflow } from "./contracts"
+import type { Catalog, Draft, Graph, Link, NodeSpec, Position, Snapshot, Source, Workflow } from "./contracts"
 import { createStep, linkIssue, positions, removeStep, specification } from "./graph"
 import { Inspector, Palette } from "./Panels"
 import { RunInspector } from "./RunInspector"
+import { Templates } from "./Templates"
 import { asProblem, DraftSession } from "./session"
 import "@xyflow/react/style.css"
 import "./style.css"
@@ -55,8 +56,12 @@ async function openWorkspace(id?: string, initial?: DraftSession): Promise<Works
   return { catalog, session: example(), sources }
 }
 
-function WorkflowDialog({ onPick, close, initialMessage }: {
+function WorkflowDialog({ onPick, onInstall, sources, workflow, workflowName, close, initialMessage }: {
   onPick: (id?: string, create?: { name: string; kind: string }) => Promise<void>
+  onInstall: (draft: Draft, sources: Source[]) => void
+  sources: Source[]
+  workflow: string | undefined
+  workflowName: string
   close: () => void
   initialMessage?: string
 }) {
@@ -64,6 +69,9 @@ function WorkflowDialog({ onPick, close, initialMessage }: {
   const [items, setItems] = useState<Workflow[]>()
   const [message, setMessage] = useState(initialMessage ?? "")
   const [busy, setBusy] = useState(false)
+  const [templates, setTemplates] = useState(false)
+  const templateEntry = useRef<HTMLButtonElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
   const [name, setName] = useState("")
   const [kind, setKind] = useState("schedule")
   useEffect(() => {
@@ -79,8 +87,13 @@ function WorkflowDialog({ onPick, close, initialMessage }: {
       setBusy(false)
     }
   }
-  return <dialog ref={dialog} onCancel={event => { if (busy) event.preventDefault() }} onClose={close} aria-label="Workflows">
-    <div className="dialog-heading"><h2>Workflows</h2><button aria-label="Close" disabled={busy} onClick={close}><X /></button></div>
+  return <dialog className={templates ? "templates-dialog" : undefined} ref={dialog}
+    onCancel={event => { if (busy) event.preventDefault() }} onClose={close} aria-labelledby="workflow-dialog-title">
+    <div className="dialog-heading"><h2 id="workflow-dialog-title" tabIndex={-1} ref={title}>{templates ? "Templates" : "Workflows"}</h2>
+      <button aria-label="Close" disabled={busy} onClick={() => dialog.current?.close()}><X /></button></div>
+    {templates ? <Templates workflow={workflow} workflowName={workflowName} onInstall={onInstall} sources={sources}
+      busy={busy} setBusy={setBusy}
+      back={() => { setTemplates(false); requestAnimationFrame(() => templateEntry.current?.focus()) }} /> : <>
     {message && <p role="alert">{message}</p>}
     <div className="library">
       {items?.map(w => <button key={w.id} disabled={busy} onClick={() => pick(w.id)}>
@@ -97,6 +110,9 @@ function WorkflowDialog({ onPick, close, initialMessage }: {
       </select></label>
       <button className="accent" disabled={busy || !name.trim()}><Plus />Create workflow</button>
     </form>
+    <button className="templates-entry" ref={templateEntry} disabled={busy}
+      onClick={() => { setTemplates(true); requestAnimationFrame(() => title.current?.focus()) }}>Templates <ChevronDown size={16} /></button>
+    </>}
   </dialog>
 }
 
@@ -349,6 +365,8 @@ function Editor({ catalog, session, sources, replace, openError }: Workspace & {
       </div>}
     </div>
     {dialog && <WorkflowDialog initialMessage={openError && !identity ? "Could not open the saved draft. " + openError : undefined}
+      workflow={identity?.id} workflowName={session.name} sources={sources}
+      onInstall={(draft, freshSources) => replace({ catalog, sources: freshSources, session: new DraftSession(draft.name, draft) })}
       onPick={open} close={() => setDialog(false)} />}
     {showRuns && <RunInspector workflow={identity?.id} name={session.name} close={() => setShowRuns(false)} />}
   </main>

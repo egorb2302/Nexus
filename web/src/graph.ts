@@ -4,7 +4,7 @@ export function specification(catalog: Catalog, step: Step) {
   return catalog.nodes.find(n => n.type === step.type && n.version === step.version)
 }
 
-export function sourcesFor(spec: NodeSpec, sources: Source[]) {
+export function sourcesFor(spec: Pick<NodeSpec, "type">, sources: Source[]) {
   return sources.filter(s => "read_" + s.kind === spec.type && !s.revoked_at && !s.error_code)
 }
 

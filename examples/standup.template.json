@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "graph": {
+    "schemaVersion": 1,
+    "nodes": [
+      {
+        "id": "n1",
+        "type": "schedule",
+        "version": 1,
+        "config": {}
+      },
+      {
+        "id": "n2",
+        "type": "read_notes",
+        "version": 1,
+        "config": {}
+      },
+      {
+        "id": "n3",
+        "type": "standup",
+        "version": 1,
+        "config": {}
+      },
+      {
+        "id": "n4",
+        "type": "inbox",
+        "version": 1,
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "from": "n1.out",
+        "to": "n2.trigger"
+      },
+      {
+        "from": "n2.notes",
+        "to": "n3.notes"
+      },
+      {
+        "from": "n3.brief",
+        "to": "n4.item"
+      }
+    ]
+  },
+  "layout": {
+    "n1": {
+      "x": 0,
+      "y": 0
+    },
+    "n2": {
+      "x": 222,
+      "y": 0
+    },
+    "n3": {
+      "x": 444,
+      "y": 0
+    },
+    "n4": {
+      "x": 666,
+      "y": 0
+    }
+  },
+  "slots": [
+    {
+      "id": "n2",
+      "kind": "notes",
+      "required": false
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import type {
   Approval, ApprovalDecision, ApprovalPayload, Catalog, Draft, InboxBrief, Problem, Published, Run, RunAttempt, RunReceipt, RunStep,
-  Snapshot, Source, Validated, VersionComparison, Workflow,
+  Snapshot, Source, Validated, VersionComparison, Workflow, WorkflowTemplate,
 } from "./contracts.ts"
 
 export class RequestFailure extends Error {
@@ -76,6 +76,11 @@ export const api = {
       expected_revision: revision, idempotency_key: key,
     }),
   versions: (id: string) => request<Published[]>(route(id) + "/versions"),
+  standupTemplate: () => request<WorkflowTemplate>("templates/standup"),
+  previewTemplate: (template: object) => request<WorkflowTemplate>("templates/preview", "POST", { template }),
+  exportTemplate: (id: string) => request<WorkflowTemplate>(versionRoute(id) + "/template"),
+  installTemplate: (template: WorkflowTemplate, name: string, bindings: Record<string, string>, key: string) =>
+    request<Draft>("templates/install", "POST", { template, name, bindings, idempotency_key: key }),
   runs: (id: string) => request<Run[]>(route(id) + "/runs"),
   run: (id: string) => request<Run>(runRoute(id)),
   steps: (id: string) => request<RunStep[]>(runRoute(id) + "/steps"),

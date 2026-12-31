@@ -191,3 +191,9 @@ The personal owner may approve, return for edits or reject. Each proposal binds 
 Migration 0009 blocks downgrade with outstanding sample work, decision history or missing permissions. Stop API and workers before schema maintenance. In this single-owner local deployment the grant is workspace-scoped. Team identity and external delivery remain out of scope.
 
 Keep the seven synthetic schedule checks separate from the owner pilot. The local CSV report accepts planned dates without outcomes. Count missed slots and report unknown costs explicitly. Agree on seven slots, usefulness criteria and a second workflow before a real pilot. See learning/N12/index.md.
+
+## N13 · Portable templates and Daily Standup
+
+Export published versions through a canonical v1 allowlist. Remap node IDs, remove reader bindings and validate the reconstructed graph before creating an independent draft. Require local grants for all connected slots. Keep activation and execution separate from import.
+
+Daily Standup uses a deterministic NoteList → Brief step. Preserve the N12 note schemas and put explicit completion times in headings. Include completions in the rolling 24 hours ending at the run time, with current blockers and plans. Skip future and empty facts. Only a separate, reviewed proposal for one team can reach local simulation. Calendar access is unnecessary.

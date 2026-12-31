@@ -9,7 +9,7 @@ from .contracts import Graph
 from .database import StorageError
 from .local_files import SourceFault, collect, select
 from .revisions import ConnectSource, Document, StartRun, WeeklyRef, capture, digest, weekly
-from .wallclock import zone
+from .wallclock import resolve, zone
 
 if TYPE_CHECKING:
     from .storage import Store
@@ -172,6 +172,30 @@ class Sources:
                 data = weekly(local_day or date.fromisoformat(ref.day), timezone)
             else:
                 data = capture(ref)
+            types = {node.type for node in graph.nodes}
+            if "standup" in types and "extract_tasks" not in types and "notes" in data:
+                stamp = resolve(
+                    date.fromisoformat(data["day"]), "00:00", zone(timezone)
+                ).isoformat()
+                data["notes"] = [
+                    {
+                        "source_ref": {
+                            "source_id": "notes",
+                            "item_id": f"{key}-{stamp}",
+                            "revision": 1,
+                        },
+                        "text": title,
+                        "status": status,
+                        "waiting_since": stamp,
+                    }
+                    for key, title, status in (
+                        ("release", f"Done: {stamp} Published the release checklist", "done"),
+                        ("access", "Blocker: Waiting for staging access", "waiting"),
+                        ("tests", "Plan: Run the onboarding tests", "waiting"),
+                    )
+                ]
+                if "read_calendar" not in types:
+                    data.pop("meetings", None)
             if local_day and "meetings" in data:
                 data["meetings"] = [
                     e for e in data["meetings"] if in_day(e["starts_at"], local_day, timezone)

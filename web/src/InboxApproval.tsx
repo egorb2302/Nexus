@@ -59,7 +59,9 @@ function ProposalDiff({ before, after, beforeLabel, afterLabel }: {
 
 type ReviewData = { brief: InboxBrief; approvals: Approval[] }
 
-function Review({ runId, nodeId, version }: { runId: string; nodeId: string; version: number }) {
+function Review({ runId, nodeId, version, standup, localDay }: {
+  runId: string; nodeId: string; version: number; standup: boolean; localDay?: string
+}) {
   const [data, setData] = useState<ReviewData>()
   const [draft, setDraft] = useState<ApprovalPayload>()
   const [busy, setBusy] = useState(false)
@@ -179,7 +181,9 @@ function Review({ runId, nodeId, version }: { runId: string; nodeId: string; ver
         if (canSave) propose(draft)
       }}>
         <label>Recipient<input ref={recipientFocus} required maxLength={160} value={draft.recipient} disabled={disabled}
+          aria-describedby={standup ? "standup-recipient-help" : undefined}
           autoComplete="off" onChange={event => setDraft({ ...draft, recipient: event.target.value })} /></label>
+        {standup && <p className="approval-note" id="standup-recipient-help">Use one team alias or address</p>}
         <label>Message text<textarea required maxLength={16000} rows={5} value={draft.text} disabled={disabled}
           onChange={event => setDraft({ ...draft, text: event.target.value })} /></label>
         {status === "approved" && <p className="approval-note">Saving an edit invalidates this approval</p>}
@@ -201,7 +205,7 @@ function Review({ runId, nodeId, version }: { runId: string; nodeId: string; ver
             key => api.simulateApproval(latest, key))}>Simulate send</button>}
         {(!latest || editable) && <button className={latest ? undefined : "accent"} disabled={disabled}
           onClick={() => {
-            setDraft(latest ? { recipient: latest.recipient, text: latest.text } : initialPayload(brief))
+            setDraft(latest ? { recipient: latest.recipient, text: latest.text } : initialPayload(brief, standup, localDay))
             setError("")
             setNotice("")
           }}>{latest ? "Edit proposal" : "Create proposal"}</button>}
@@ -211,7 +215,9 @@ function Review({ runId, nodeId, version }: { runId: string; nodeId: string; ver
   </div>
 }
 
-export function InboxApproval({ runId, nodes, version }: { runId: string; nodes: string[]; version: number }) {
+export function InboxApproval({ runId, nodes, version, standups, localDay }: {
+  runId: string; nodes: string[]; version: number; standups: Set<string>; localDay?: string
+}) {
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState("")
   const nodeId = nodes.includes(picked) ? picked : nodes[0]
@@ -226,7 +232,7 @@ export function InboxApproval({ runId, nodes, version }: { runId: string; nodes:
           {nodes.map(node => <option key={node} value={node}>{node}</option>)}
         </select>
       </label>}
-      <Review key={nodeId} runId={runId} nodeId={nodeId} version={version} />
+      <Review key={nodeId} runId={runId} nodeId={nodeId} version={version} standup={standups.has(nodeId)} localDay={localDay} />
     </>}
   </section>
 }

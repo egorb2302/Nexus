@@ -1,12 +1,12 @@
 import {
   AlarmClock, CalendarDays, CirclePlay, CopyCheck, FileText, Funnel, GitBranch,
-  GitMerge, Inbox, Layers, ListChecks, NotebookText, Settings, type LucideIcon,
+  GitMerge, Inbox, Layers, ListChecks, NotebookText, Settings, ClipboardList, type LucideIcon,
 } from "lucide-react"
 
 const icons: Record<string, LucideIcon> = {
   schedule: AlarmClock, manual: CirclePlay, read_notes: NotebookText, read_calendar: CalendarDays,
   extract_tasks: ListChecks, filter_waiting: Funnel, merge: GitMerge, deduplicate: Layers,
-  compose_brief: FileText, inbox: Inbox, join: CopyCheck, condition: GitBranch,
+  compose_brief: FileText, inbox: Inbox, join: CopyCheck, condition: GitBranch, standup: ClipboardList,
 }
 
 export function StepIcon({ type, size = 22 }: { type: string; size?: number }) {
