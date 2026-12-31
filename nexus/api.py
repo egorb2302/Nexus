@@ -16,11 +16,11 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
-from . import approvals, career, knowledge, templates
+from . import agents, approvals, career, knowledge, templates
 from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
-from .database import StorageError, check_database, database, unavailable
+from .database import DEMO_SPACE, StorageError, check_database, database, unavailable
 from .execution import ACTIVE, Execution
 from .local_files import SourceFault, allowed, kind
 from .models import FIELDS
@@ -82,6 +82,7 @@ async def recover_previews(interval: float = 10) -> None:
     while True:
         try:
             await asyncio.to_thread(resume_previews)
+            await asyncio.to_thread(recover_agents)
         except OperationalError, StorageError, PoolTimeout:
             pass
         await asyncio.sleep(interval)
@@ -296,7 +297,7 @@ def model_usage(run_id: UUID, store: Storage) -> Document:
     return {
         "trace_id": run_id,
         "model": run["snapshot"].get("model"),
-        "totals": totals(records),
+        "totals": {**totals(records), "tool_calls": agents.count_tools(store, run_id)},
         "calls": records,
     }
 
@@ -752,6 +753,39 @@ def career_monitor(uid: UUID, body: career.Profile, store: Storage) -> Document:
     query = " ".join([body.role or "", *body.skills])
     hits = knowledge.Knowledge(store).search(uid, query, 64, vacancies=True)
     return career.monitor(body, hits)
+
+
+@router.post("/inbox/{run_id}/{node_id}/agents", status_code=201)
+def start_agent(
+    run_id: UUID, node_id: Identifier, body: agents.StartAgent, store: Storage
+) -> Document:
+    return agents.start(store, run_id, node_id, body)
+
+
+@router.get("/agents/{agent_id}")
+def read_agent(agent_id: UUID, store: Storage, response: Response) -> Document:
+    response.headers["Cache-Control"] = "no-store"
+    return agents.read(store, agent_id)
+
+
+@router.post("/agents/{agent_id}/step")
+def step_agent(agent_id: UUID, body: Command, request: Request) -> Document:
+    require_local(request)
+    return agents.execute(DEMO_SPACE, agent_id, body, single=True)
+
+
+def recover_agents() -> None:
+    with database().begin() as connection:
+        pending = agents.recover(Store(connection))
+    for agent, command in pending:
+        agents.resume(DEMO_SPACE, agent, command)
+
+
+@router.post("/agents/{agent_id}/resume", status_code=202)
+def resume_agent(agent_id: UUID, body: Command, store: Storage, tasks: BackgroundTasks) -> Document:
+    receipt = agents.accept(store, agent_id, body)
+    tasks.add_task(agents.resume, store.workspace, agent_id, body)
+    return receipt
 
 
 app.include_router(router)

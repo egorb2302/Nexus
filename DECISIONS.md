@@ -205,3 +205,9 @@ Treat explicit collection imports as local snapshots independent of file connect
 Changes advance the collection revision. Only changed documents receive new citation revisions. Delete superseded text, chunks and vectors transactionally. Keep revision events without historical document bodies. Revocation removes indexed content and the grant. Return current evidence on demand. Do not cache searches or drafts in command receipts.
 
 Use the PostgreSQL 18 pgvector image in its own volume. Move the previous Alpine deployment by logical dump and restore before starting the N14 API. Preserve the original volume for rollback. Career Monitor accepts a profile for one request and produces local drafts only.
+
+## N15 · Bounded Inbox agent
+
+Attach a LangGraph evidence review to an existing local Inbox item via an explicit API command. The parent workflow keeps its final status. The child has a separate ID and uses the workflow run ID as its trace. Route deterministically between lexical search, hybrid fallback, citation lookup and optional N12 simulation. No free-form tools, provider calls or external delivery.
+
+Persist the next tool, pending references and verified references in PostgreSQL. Reserve each attempt before invoking the tool under the shared run budget. Commit the simulated effect, event outcome and next checkpoint together. Unresolved simulation attempts require reconciliation. A collection revision change invalidates the review and clears its evidence. Revoking the grant removes the checkpoint. Sanitized events retain the run's spent budget.

@@ -13,6 +13,7 @@ Build a graph in the browser, validate its connections, and publish an immutable
 | Review the exact message and recipient before simulating delivery | [Inbox approvals](#review-a-simulated-delivery) |
 | Import Daily Standup or export a workflow without local connections | [Portable templates](#portable-workflows-and-daily-standup) |
 | Search a collection with citations and draft a job application | [Knowledge API and Career Monitor demo](#knowledge-collections-and-career-monitor) |
+| Resume an evidence check after an API restart | [Bounded Inbox agent](#bounded-inbox-agent) |
 
 Nexus currently runs locally for one owner. Delivery is simulated. Career Monitor produces drafts and never submits applications.
 
@@ -92,6 +93,7 @@ The [seven-day rehearsal and pilot sheet](learning/N12/index.md) keep synthetic 
 | React, TypeScript, React Flow | Graph editing, keyboard controls, undo and redo, autosave, conflict recovery |
 | Python, FastAPI, PostgreSQL | Node contracts, graph validation, draft revisions, published versions, execution records and inbox items |
 | PostgreSQL full-text search and pgvector | Collection-scoped retrieval, revisioned citations and local similarity scoring |
+| LangGraph | Bounded evidence checks, fallback search and recovery from PostgreSQL checkpoints |
 | Celery and Redis | Optional background execution and recovery after worker interruptions |
 | Model adapters | Recorded responses by default, structured output checks, retries, fallback and per-run budgets |
 
@@ -121,6 +123,14 @@ Standup reads the first line of each authorized project note. A done note needs 
 Run `uv run --locked python scripts/demo_knowledge.py` for a disposable PostgreSQL and API exercise. It compares lexical and hybrid retrieval, resolves citations, creates a local application draft, and checks deletion and access revocation.
 
 The local API accepts bounded JSON collections of notes or vacancies. A search targets one granted collection. Hybrid ranking combines PostgreSQL text search with pgvector cosine similarity on locally hashed features and a small alias dictionary. Each citation identifies a document revision and excerpt. Career Monitor matches explicit skills, groups duplicate openings and lists gaps. No external model or application submission is involved. See the [API exercise](learning/N14/index.md).
+
+## Bounded Inbox agent
+
+Run `uv run --locked python scripts/demo_agent.py` with Docker. The disposable demo stops one agent at its budget, restarts the API after another agent's first search, resumes the check and restarts again after a simulated delivery.
+
+The local API starts an agent for an existing Inbox item. It searches one authorized collection lexically, falls back to hybrid retrieval if needed and checks that each citation still resolves. This deterministic policy makes no model calls. The agent checks availability of evidence, leaving factual review to the owner.
+
+Each agent has its own ID and a shared workflow trace. All agents on the same run share a ceiling of ten tool attempts. Simulation requires an explicitly supplied approval for the exact message and recipient. An interrupted simulation stops for reconciliation. See the [API walkthrough](learning/N15/index.md) and [verification notes](learning/N15/review.md).
 
 ## Further reading
 
