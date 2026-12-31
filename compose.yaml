@@ -37,14 +37,14 @@ services:
       retries: 5
   db:
     profiles: [api, queue]
-    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    image: pgvector/pgvector:pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     network_mode: none
     command: ["postgres", "-c", "listen_addresses="]
     environment:
       POSTGRES_DB: nexus
       POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
-      - data:/var/lib/postgresql
+      - vector_data:/var/lib/postgresql
       - socket:/var/run/postgresql
     healthcheck:
       test:
@@ -54,5 +54,5 @@ services:
       timeout: 2s
       retries: 10
 volumes:
-  data:
+  vector_data:
   socket:

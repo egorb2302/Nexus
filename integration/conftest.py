@@ -15,7 +15,10 @@ from sqlalchemy.exc import OperationalError
 from nexus import local_files
 from nexus.database import SCHEMA, database
 
-IMAGE = "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+IMAGE = (
+    "pgvector/pgvector:pg18-trixie@"
+    "sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d"
+)
 
 
 @pytest.fixture

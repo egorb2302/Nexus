@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
-from . import approvals, templates
+from . import approvals, career, knowledge, templates
 from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
@@ -704,6 +704,54 @@ def read_origin(
 @router.delete("/inbox/{run_id}/{node_id}", status_code=204)
 def remove_brief(run_id: UUID, node_id: Identifier, store: Storage) -> None:
     local_inbox.remove(store, run_id, node_id)
+
+
+@router.post("/collections", status_code=201)
+def create_collection(body: knowledge.CreateCollection, store: Storage) -> Document:
+    return knowledge.Knowledge(store).create(body)
+
+
+@router.get("/collections")
+def list_collections(store: Storage, response: Response) -> list[Document]:
+    response.headers["Cache-Control"] = "no-store"
+    return knowledge.Knowledge(store).listing()
+
+
+@router.post("/collections/{uid}/replace")
+def replace_collection(uid: UUID, body: knowledge.Replace, store: Storage) -> Document:
+    return knowledge.Knowledge(store).change(uid, body)
+
+
+@router.post("/collections/{uid}/documents/{key}/delete")
+def delete_document(uid: UUID, key: Identifier, body: knowledge.Change, store: Storage) -> Document:
+    return knowledge.Knowledge(store).change(uid, body, remove=key)
+
+
+@router.post("/collections/{uid}/revoke")
+def revoke_collection(uid: UUID, body: knowledge.Change, store: Storage) -> Document:
+    return knowledge.Knowledge(store).change(uid, body)
+
+
+@router.post("/collections/{uid}/search")
+def search_collection(uid: UUID, body: knowledge.Search, store: Storage) -> list[Document]:
+    return knowledge.Knowledge(store).search(
+        uid, body.query, body.limit, hybrid=body.mode == "hybrid"
+    )
+
+
+@router.get("/collections/{uid}/citations/{revision}/{key}/{part}")
+def read_citation(
+    uid: UUID, revision: int, key: Identifier, part: int, store: Storage, response: Response
+) -> Document:
+    response.headers["Cache-Control"] = "no-store"
+    return knowledge.Knowledge(store).citation(uid, revision, key, part)
+
+
+@router.post("/collections/{uid}/career-monitor")
+def career_monitor(uid: UUID, body: career.Profile, store: Storage) -> Document:
+    query = " ".join([body.role or "", *body.skills])
+    hits = knowledge.Knowledge(store).search(uid, query, 64, vacancies=True)
+    return career.monitor(body, hits)
 
 
 app.include_router(router)

@@ -37,6 +37,8 @@ flowchart LR
 
 ## Open the visual editor
 
+**Upgrading a personal N13 installation?** Before the first N14 Compose start, leave the original database running, stop queue services and run `python scripts/upgrade_knowledge.py` from the repository root. This stops the API and logically copies schema 0009 into a fresh PostgreSQL 18 pgvector volume. It keeps the original Alpine volume. Starting Compose directly selects the new volume and can make old workflows appear missing. See the [upgrade and checks](learning/N14/review.md) for recovery. Fresh installations skip this step.
+
 Use Node.js 24, npm, and Docker Compose with Linux containers. Run these commands from the repository root.
 
 ```sh
@@ -102,6 +104,12 @@ Open **Workflows → Templates → Preview Standup** or import the [example pack
 Use **Download JSON** on a published version. The v1 package keeps the graph, layout and source requirements. It omits the workflow name, local source IDs, grants, schedules, runs and messages. On another installation choose **Import JSON** (up to 256 KiB), bind the required sources and create a draft. Installation never publishes or activates it.
 
 Standup reads the first line of each authorized project note. A done note needs a dated heading such as `# Done: 2026-01-06T08:00:00Z Published checklist` within the preceding 24 hours. Waiting notes headed `# Plan: …` become plans. Other current waiting notes become blockers. See the [transfer exercise](learning/N13/index.md) for connected runs.
+
+## Knowledge collections and Career Monitor
+
+Run `uv run --locked python scripts/demo_knowledge.py` for a disposable PostgreSQL and API exercise. It compares lexical and hybrid retrieval, resolves citations, creates a local application draft, and checks deletion and access revocation.
+
+The local API accepts bounded JSON collections of notes or vacancies. A search targets one granted collection. Hybrid ranking combines PostgreSQL text search with pgvector cosine similarity on locally hashed features and a small alias dictionary. Each citation identifies a document revision and excerpt. Career Monitor matches explicit skills, groups duplicate openings and lists gaps. No external model or application submission is involved. See the [API exercise](learning/N14/index.md).
 
 ## Further reading
 

@@ -197,3 +197,11 @@ Keep the seven synthetic schedule checks separate from the owner pilot. The loca
 Export published versions through a canonical v1 allowlist. Remap node IDs, remove reader bindings and validate the reconstructed graph before creating an independent draft. Require local grants for all connected slots. Keep activation and execution separate from import.
 
 Daily Standup uses a deterministic NoteList → Brief step. Preserve the N12 note schemas and put explicit completion times in headings. Include completions in the rolling 24 hours ending at the run time, with current blockers and plans. Skip future and empty facts. Only a separate, reviewed proposal for one team can reach local simulation. Calendar access is unnecessary.
+
+## N14 · Knowledge collections and Career Monitor
+
+Treat explicit collection imports as local snapshots independent of file connectors. Grant access at creation within the authenticated local workspace. Lock the grant and collection through retrieval. Compute scores only over one materialized collection. Bound imports to 64 documents and 8192 characters per body. Use exact pgvector cosine scoring on 384 local hashed features plus lexical rank and a small bilingual alias list. No remote embedding service.
+
+Changes advance the collection revision. Only changed documents receive new citation revisions. Delete superseded text, chunks and vectors transactionally. Keep revision events without historical document bodies. Revocation removes indexed content and the grant. Return current evidence on demand. Do not cache searches or drafts in command receipts.
+
+Use the PostgreSQL 18 pgvector image in its own volume. Move the previous Alpine deployment by logical dump and restore before starting the N14 API. Preserve the original volume for rollback. Career Monitor accepts a profile for one request and produces local drafts only.
