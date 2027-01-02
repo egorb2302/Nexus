@@ -119,8 +119,14 @@ export const api = {
     request<Delivery>(approvalRoute(approval.id) + "/deliveries", "POST", { idempotency_key: key }),
   attemptDelivery: (delivery: Delivery, key: string) =>
     request<Delivery>(deliveryRoute(delivery.id) + "/attempt", "POST", { idempotency_key: key }),
-  reconcileDelivery: (delivery: Delivery, outcome: "delivered" | "not_delivered", key: string) =>
+  reconcileDelivery: (
+    delivery: Delivery,
+    partIndex: number,
+    uncertaintyId: string,
+    outcome: "delivered" | "not_delivered",
+    key: string,
+  ) =>
     request<Delivery>(deliveryRoute(delivery.id) + "/reconcile", "POST", {
-      outcome, idempotency_key: key,
+      outcome, part_index: partIndex, uncertainty_id: uncertaintyId, idempotency_key: key,
     }),
 }

@@ -1,47 +1,75 @@
 # N16 local verification
 
-Baseline `c6f2451`. N16 adds opt-in live Telegram delivery for an approved local Inbox item. Default local simulation, workflow execution, templates, scheduling and the editor remain available without a bot token. The implementation was self-reviewed; independent Codex review has not run yet.
+Baseline `c6f2451`. Reviewed N16 commit `f6c990a` received an independent Codex review with nine findings. This correction pass fixed all findings and added permanent regression coverage; independent re-review has not run yet.
 
-## Architecture and boundaries
+## Correction pass — red then green evidence
 
-- Provider configuration is read only by the server from `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_DELIVERY_ENABLED` and `TELEGRAM_POLLING_ENABLED`. The token and webhook secret are never sent to the browser, stored in PostgreSQL, written to command receipts, events, delivery history, errors or exported templates.
-- The existing HTTP stack (`httpx==0.29.0`) is used; no new Python dependency was added. Bot API behavior was checked against the current official Telegram Bot API 10.5 documentation.
-- An explicit destination allowlist plus an owner enable action defines the authorized chat. Incoming updates, including `/start`, never establish or modify a destination. `getMe` and `getWebhookInfo` verify the bot and report an existing webhook without overwriting it or clearing pending updates.
-- N12 proposals gain optional provider, destination and connection generation. Telegram proposals require an enabled connection with that exact destination and the canonical `telegram:<chat_id>` recipient. The payload hash covers provider, destination, generation, version, run, item, grant, recipient and exact text. Editing content or changing destination/connection/generation supersedes or expires earlier approval.
-- Delivery creation and each part attempt recheck approval state, hash, expiry, source permission, simulation/owner grant, allowlist, server switch, current connection status, generation and destination. Disable, revoke, identity change or re-enable increments generation and expires pending or approved Telegram approvals and cancels ready/retryable deliveries. Source revocation deletes the linked Inbox and cascading deliveries, and blocks attempts.
-- One logical external delivery is unique per workspace, approval and provider. It stores numbered durable parts with independent status, Telegram message ID and attempt count. Text is plain by default and split deterministically by 4096 UTF-16 code units without breaking Unicode; completed parts are never resent.
-- The delivery state machine persists `sending` before the network call and records the result in a separate transaction. HTTP 429 stores `retry_after` and blocks early retry; pre-send connection failures are retryable; 4xx errors are permanent; send timeouts after transmission, unreadable provider responses and 5xx are `unknown`. A stale lease recovers to `unknown` when a part was in flight, or `ready` when interruption happened before sending. Unknown outcomes require explicit reconciliation; no automatic resend or unattended recurring send loop exists.
-- The webhook endpoint requires the Telegram secret header, enforces a 64 KiB body limit, validates update structure strictly, deduplicates `update_id` durably, handles unsupported updates and unauthorized chats or commands, and stores only safe metadata without message text. Opt-in local long polling uses the same processor, persists its cursor and refuses to run while a webhook exists.
-- Migration 0013 adds connection, delivery, part, event, update and polling-state tables and approval channel columns. Downgrade is refused while Telegram history, connections or channel approvals exist. Disabling or revoking a connection preserves historical Inbox and delivery records.
+Regression tests were added first in `integration/test_telegram_review.py` and executed against baseline `f6c990a` (with existing `FakeClient`, isolated PostgreSQL, fake Telegram only). Baseline was red as expected:
 
-## Results
+- Reconcile authorization test failed with missing `uncertainty_id` and lacked run authorization; baseline could return part text after source denial.
+- Receipt/uncertainty test failed on missing per-part uncertainty token; baseline replay could clear a newer unknown and resend a third time.
+- Bot-change test failed because a new token's bot B delivered the old approval (`bot_b.sends` contained the old message).
+- Preparation-revoke test failed because the paused transport factory occurred after claim; baseline delivered after revoke returned `revoked`.
+- Lease-expiry fence test failed with missing dispatch fence.
+- Revoke -> verify expected verified disabled state failed (`revoked` retained).
+- Webhook/cursor test failed because webhook events populated the workspace polling watermark; later bot-partitioning test failed because bot B inherited bot A's offset `501` instead of starting fresh.
+- Approval constraint test failed because baseline CHECK accepted partial-NULL combinations.
+- Upgrade test failed under baseline schema lacking bot-partitioned columns/tokens.
 
-- `uv run --locked python scripts/check.py`: Ruff formatting and lint passed; strict mypy passed on 91 files; 167 Python unit tests passed.
-- `uv run --locked python -m pytest integration`: 132 PostgreSQL integration tests passed, including 17 N16 cases. Coverage includes missing config, invalid credentials, unauthorized destination, destination change, expiry, approval replay, revocation before dispatch and while queued, concurrent attempts, duplicate API submissions, duplicate updates, invalid webhook secrets, malformed and oversized webhook payloads, unsupported updates, 429 `retry_after`, permanent 4xx, 5xx ambiguity, connection failures, pre-send vs ambiguous timeouts, crash recovery, restart/replay receipts, oversized Unicode message parts, per-part resume, secret redaction, export safety, media/source revocation, migration downgrade guard and backward-compatible simulation.
-- `npm --prefix web run build` passed TypeScript and Vite production build with the existing third-party directive and bundle-size warnings.
+After fixes all 12 new regression tests pass (the restart-same-bot test was green at baseline and guards the required same-DB/chat restart behavior):
+
+1. Reconcile and attempt replay authorize the run under source/inbox locks before mutation or returning records; denial returns 403 with no part text and leaves delivery status/parts/events unchanged; denied reconcile leaves no command receipt.
+2. Delivery-scoped command receipts (`delivery-attempt:{id}`, `delivery-reconcile:{id}`) store only `{"id": delivery_id}` and commit atomically with claims/decisions. Reconcile requires `part_index` and opaque `uncertainty_id`; stale token/part and wrong part rejected 409 `stale_uncertainty`; replay of old reconcile key does not clear newer unknown; replay of old attempt key does not send.
+3. Multipart unknown carries per-part token; wrong part index rejected; correct delivered decision preserves earlier message receipt.
+4. Replacing token with bot B fails closed with `bot_identity_mismatch`: zero sends, delivery cancelled, connection unverified/disabled, destination cleared, old approval expired, early enable rejected `verification_required`; verify then explicit enable then fresh approval delivers only through bot B.
+5. Restart with same DB, token identity and chat continues with fake bot A (no re-verify needed) and sends once.
+6. Revoke while transport factory is paused before final authorization: revoke returns revoked, attempt returns cancelled and sends zero messages.
+7. Paused worker after claim with expired lease: recovery marks unknown with uncertainty token; stale dispatch fence stops before send.
+8. Revoke -> verify yields verified disabled -> enable -> old approval cannot send new message; fresh approval sends once.
+9. Webhook updates 200 then 150 out-of-order are processed; webhook leaves poll cursor empty; while polling enabled webhook returns 409; polling with updates 140/150/160 starts offset None, dedups 150, cursor becomes 160; webhook 170 doesn't move cursor; polling resumes at 161 and processes 155/new/180 ensuring no skipped pending event.
+10. Two verified bots with overlapping update IDs keep separate dedup rows and cursors; bot B starts offset None not bot A's offset; after simulated 8-day inactivity with high cursor, cursor resets, next poll starts offset None and accepts lower ID 42.
+11. All partial-null approval channel combinations rejected by DB constraint; all-null simulation and complete Telegram binding accepted.
+12. Upgrade from temporary 0013 database preserves connection/update/poll/approval/delivery/part history, backfills bot ids/timestamp/unknown uncertainty token, and new DB check rejects partial-null update.
+
+## Architecture and boundaries (corrected)
+
+- Server environment configuration names only; bot token and webhook secret are never stored in DB, response bodies, receipts, events, templates or logs. Runtime `getMe` identity must match stored verified bot id/username before dispatch and during polling; invalid credentials/mismatch fails closed and requires verify + explicit enable; no token-derived value stored.
+- Approval hash binds provider, destination, connection generation, version, run, item, grant, recipient and text. Migration `0014` fixes the channel check to require non-null provider in live branch and rejects all partial-null combinations; preserves 0013 rows via forward migration.
+- Reconcile and replay authorize run under consistent source/inbox locks before mutation/return. Attempt/reconcile receipts scoped to delivery; receipt body contains only delivery id. Reconcile decisions bound to opaque per-part `uncertainty_id` + `part_index`; stale/conflicting decisions rejected; replays never advance newer attempts.
+- Dispatch order: prepare Telegram client and verify bot identity before final authorization; claim transaction locks source/inbox/connection/delivery and persists scoped receipt + `sending`; final short fence rechecks token/live lease/part/identity/connection/approval/grant before transport; multi-part continues under same token with revalidation; revocation/disable/approval changes cancel pending work, keep delivered part receipts, stop remaining parts; stale lease recovery marks unknown when part in flight; `_finish` fences by token.
+- Update dedup PK and poll cursor PK include verified `bot_id`; webhook requires verified connection bot identity, validates secret/64 KiB/update validation, and does not move poll cursor; one active input mode enforced (polling rejects webhook 409; polling refuses when webhook configured); polling tracks `last_update_at` and resets offset after ≥7 days inactivity so lower randomized IDs are not skipped.
+- UI shows actual current delivery state, history error + Retry/Reload, hides primary Send once current delivery exists or history is not ready, displays exact uncertain part text/index/token for reconciliation, disables early retries, exposes only valid actions. Revoked/verified-disabled guidance supports Verify -> Enable -> fresh approval flow.
+- Telegram `sendMessage` still has no exactly-once guarantee; unknown requires reconciliation. No automatic recurring real delivery.
+
+## Results (correction pass)
+
+- `uv run --locked python -m ruff format --check nexus migrations tests integration scripts`: passed.
+- `uv run --locked python -m ruff check nexus migrations tests integration scripts`: passed.
+- `uv run --locked python -m mypy nexus tests scripts migrations integration`: passed on 93 files.
+- `uv run --locked python -m pytest`: 167 Python unit tests passed.
+- `uv run --locked python -m pytest integration`: 144 PostgreSQL integration tests passed (17 original N16 + 12 review regression tests added; 115 existing baseline preserved).
+- `npm --prefix web run build`: TypeScript + Vite production build passed (existing third-party directive/bundle-size warnings only).
 - `npm --prefix web test`: 17 web unit tests passed.
-- `uv run --locked python scripts/check_editor.py`: the clean API image build passed and 12 Playwright/Edge browser cases passed, including a mocked Telegram connection/channel UI scenario without any real message.
-- `uv run --locked python scripts/check.py --compose` passed: Ruff, mypy, 167 Python unit tests, 132 PostgreSQL integration tests, clean API and demo Docker image builds, both Compose config checks, matching local/Compose JSON at two demo dates, and the restart, sources, daily, schedule, knowledge and agent demos. Disposable stacks were removed after each check; no existing user database was dropped or reset.
+- `uv run --locked python scripts/check_editor.py`: clean API image build passed; 15 Playwright/Edge cases passed including 4 Telegram UI scenarios (connection/channel binding; history error + lost response terminal; retryable retry terminal; exact uncertain part + stale reconciliation).
+- `uv run --locked python scripts/check.py`: passed (Ruff, mypy on 93 files, 167 Python unit tests).
+- `uv run --locked python scripts/check.py --compose`: passed (Ruff, mypy, 167 unit tests, 144 PostgreSQL integration tests, clean API and demo Docker image builds, both Compose config checks, matching local/Compose JSON at two dates, restart/sources/daily/schedule/knowledge/agent demos; disposable stacks removed; live delivery and polling disabled, no real Telegram messages).
+- Migration compatibility: isolated temporary database upgraded 0013 -> head preserving history and backfills verified by integration test; downgrade guards tested. No personal volumes touched.
 
-## Controlled live verification with the owner bot
+## Historical live verification (pre-correction `f6c990a`, preserved distinction)
 
-- Bot verified through official `getMe`: `@nexusgithub_bot` (`id 9071958699`). Initial and repeat `getWebhookInfo` showed no webhook configured.
-- Owner sent `/start` to the bot and explicitly confirmed sending one synthetic test message to that test chat. The bot token and webhook secret were stored only in ignored `.local/telegram.env`; the chat ID is redacted here as `***4566` and full delivery/chat identifiers are not committed.
-- Disposable Compose stack with real server environment variables and local polling enabled:
-  - `Verify bot` succeeded and reported `webhook_present=false`.
-  - Real local polling consumed the owner `/start` update (`update_id 508952796`) and recorded it as accepted, proving real `getUpdates` behavior.
-  - `Enable live delivery` bound the explicit allowlisted destination.
-  - The running container's webhook endpoint rejected a wrong secret with 401 and accepted the already-seen update as a duplicate with 200, without a second side effect.
-  - A synthetic Daily Briefing Inbox item produced an approved Telegram proposal and one live delivery: status `delivered`, HTTP 200, one part, Telegram `message_id=2`, attempts `1`.
-  - Repeating create with a new key returned the same delivery; repeating attempt returned the same delivered receipt and message ID with attempts still `1`.
-  - A second approved delivery kept queued was cancelled by `Disable Telegram` (`connection_disabled`); an attempt afterward stayed cancelled and sent nothing. History still showed both deliveries and the Inbox item returned 200.
-- Destructive/ambiguous scenarios were exercised only through the fake transport in integration/unit tests, not by spamming the real chat.
+The earlier live check was on initial N16 code before this review correction and is historical only; correction-pass rules explicitly forbade real bot access, messages, credentials, or real chat tests. Recorded then:
+
+- Bot verified `@nexusgithub_bot`; no webhook configured.
+- Owner sent `/start` and explicitly confirmed one synthetic message to chat redacted `***4566`.
+- Disposable Compose stack accepted real polling `/start`, delivered synthetic Daily Briefing (Telegram `message_id=2`), duplicate API submissions kept one receipt, disable cancelled queued second delivery while preserving history/Inbox.
+- Local webhook verified wrong secret 401 / duplicate 200 under then-current polling-enabled setup; new one-mode enforcement intentionally changes that combination (webhook rejected 409 while polling enabled).
+
+Correction-pass fixes are verified only with deterministic fake transports; current code has not been re-tested against real Telegram.
 
 ## Limits and unverified areas
 
-- No public HTTPS endpoint or tunnel was created, so Telegram did not deliver a webhook to Nexus servers in live mode. The webhook path was verified locally in the running container and by the automated suite; real incoming updates were verified with live local polling.
-- Live Telegram tests did not intentionally trigger 429, 4xx, 5xx, read timeouts, crashes or oversized multi-part chats. Those cases are covered with deterministic fake transport tests.
-- Telegram `sendMessage` provides no general exactly-once guarantee. An unknown outcome stays blocked until owner reconciliation.
-- Current scope is one workspace, one Telegram connection, plain text messages without media/replies/formatting entities, and explicit retry rather than background automatic retries.
-- Existing personal Compose stack/volumes were not running in this environment and were not touched. A fresh disposable installation migrated from base to schema 0013 and ran the live flow; applying migration 0013 to the owner's existing stack happens when its API next starts.
-- Owner practice, independent Codex review, and N17 remain open. No push, deployment, public tunnel or unattended recurring real delivery was performed.
+- Independent Codex re-review pending; owner practice/pilot/N17 pending.
+- Corrected code not re-tested against real Telegram bot or public HTTPS webhook; no tunnel/public infrastructure created.
+- Real destructive/ambiguous scenarios only fake transport; no excessive Telegram traffic.
+- Single workspace, one connection, plain text, explicit retry only; no background auto-retry/unattended recurring real send.
+- Personal Compose stack not running/migrated here; 0013->0014 upgrade proven on synthetic isolated PostgreSQL; 0014 applies automatically on owner's next API start.

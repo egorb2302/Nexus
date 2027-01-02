@@ -4,7 +4,6 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -354,19 +353,23 @@ def parse_update(raw: Any) -> IncomingUpdate:
     return IncomingUpdate(update_id, "unknown", None, None, False)
 
 
-def _advance_poll_state(store: Store, update_id: int) -> None:
+def _advance_poll_state(store: Store, bot_id: int, update_id: int) -> None:
     store.conn.execute(
-        text("""INSERT INTO telegram_poll_state(workspace_id, last_update_id)
-                VALUES (:space, :id)
-                ON CONFLICT (workspace_id) DO UPDATE
+        text("""INSERT INTO telegram_poll_state
+                (workspace_id, bot_id, last_update_id, last_update_at, updated_at)
+                VALUES (:space, :bot, :id, clock_timestamp(), clock_timestamp())
+                ON CONFLICT (workspace_id, bot_id) DO UPDATE
                 SET last_update_id=GREATEST(
                         telegram_poll_state.last_update_id, EXCLUDED.last_update_id),
+                    last_update_at=clock_timestamp(),
                     updated_at=clock_timestamp()"""),
-        {"space": store.workspace, "id": update_id},
+        {"space": store.workspace, "bot": bot_id, "id": update_id},
     )
 
 
-def process_update(store: Store, raw: Any, settings: Config | None = None) -> Document:
+def process_update(
+    store: Store, raw: Any, settings: Config | None = None, *, bot_id: int
+) -> Document:
     update = parse_update(raw)
     settings = settings or config()
     if update.kind != "message":
@@ -382,21 +385,27 @@ def process_update(store: Store, raw: Any, settings: Config | None = None) -> Do
     else:
         status = "ignored"
     inserted = store.conn.scalar(
-        text("""INSERT INTO telegram_updates(workspace_id, update_id, kind, status, command)
-                VALUES (:space, :id, :kind, :status, :command)
+        text("""INSERT INTO telegram_updates
+                (workspace_id, bot_id, update_id, kind, status, command)
+                VALUES (:space, :bot, :id, :kind, :status, :command)
                 ON CONFLICT DO NOTHING RETURNING update_id"""),
         {
             "space": store.workspace,
+            "bot": bot_id,
             "id": update.update_id,
             "kind": update.kind,
             "status": status,
             "command": update.command,
         },
     )
-    _advance_poll_state(store, update.update_id)
     if inserted is None:
-        return {"update_id": update.update_id, "status": "duplicate", "duplicate": True}
-    return {"update_id": update.update_id, "status": status, "duplicate": False}
+        return {
+            "bot_id": bot_id,
+            "update_id": update.update_id,
+            "status": "duplicate",
+            "duplicate": True,
+        }
+    return {"bot_id": bot_id, "update_id": update.update_id, "status": status, "duplicate": False}
 
 
 def connection_row(store: Store, *, lock: bool = False) -> Document | None:
@@ -429,6 +438,11 @@ def state(store: Store) -> Document:
         "live_delivery_enabled": settings.delivery_enabled,
         "polling_enabled": settings.polling_enabled,
         "webhook_secret_configured": settings.secret_valid,
+        "input_mode": "polling"
+        if settings.polling_enabled
+        else "webhook"
+        if settings.secret_valid
+        else "disabled",
         "status": status,
         "connection_id": row["connection_id"] if row else None,
         "generation": row["generation"] if row else None,
@@ -492,6 +506,30 @@ def cancel_pending_deliveries(store: Store, reason: str) -> None:
         )
 
 
+def fail_closed_connection(store: Store, reason: str) -> None:
+    row = connection_row(store, lock=True)
+    if row is None:
+        return
+    _expire_telegram_approvals(store)
+    cancel_pending_deliveries(store, reason)
+    if (
+        row["status"] == "disabled"
+        and row["last_error_code"] == reason
+        and row["destination_chat_id"] is None
+        and row["verified_at"] is None
+    ):
+        return
+    store.conn.execute(
+        text("""UPDATE integration_connections
+                SET status='disabled', generation=generation+1, destination_chat_id=NULL,
+                    destination_label=NULL, enabled_at=NULL, disabled_at=clock_timestamp(),
+                    revoked_at=NULL, verified_at=NULL, last_error_code=:reason,
+                    last_error_at=clock_timestamp(), updated_at=clock_timestamp()
+                WHERE workspace_id=:space AND provider='telegram'"""),
+        {"space": store.workspace, "reason": reason},
+    )
+
+
 def _apply_verify(store: Store, me: MeResult, info: WebhookResult) -> Document:
     row = connection_row(store, lock=True)
     identity_changed = bool(
@@ -514,26 +552,28 @@ def _apply_verify(store: Store, me: MeResult, info: WebhookResult) -> Document:
             },
         )
     else:
-        generation = int(row["generation"]) + (1 if identity_changed else 0)
-        status = row["status"]
-        destination = row["destination_chat_id"]
-        label = row["destination_label"]
-        disabled_at = row["disabled_at"]
-        if identity_changed:
-            if status == "enabled":
-                status = "disabled"
-                disabled_at = datetime.now().astimezone()
-            destination = None
-            label = None
+        reset = identity_changed or row["status"] == "revoked"
+        now = store.conn.scalar(text("SELECT clock_timestamp()"))
+        generation = int(row["generation"]) + (1 if reset else 0)
+        status = "disabled" if reset else row["status"]
+        destination = None if reset else row["destination_chat_id"]
+        label = None if reset else row["destination_label"]
+        disabled_at = now if reset else row["disabled_at"]
+        revoked_at = None if reset else row["revoked_at"]
+        if reset:
             _expire_telegram_approvals(store)
-            cancel_pending_deliveries(store, "connection_changed")
+            cancel_pending_deliveries(
+                store, "connection_changed" if identity_changed else "connection_revoked"
+            )
         store.conn.execute(
             text("""UPDATE integration_connections
                     SET bot_id=:bot_id, bot_username=:username, verified_at=clock_timestamp(),
                         webhook_present=:webhook, webhook_checked_at=clock_timestamp(),
                         generation=:generation, status=:status,
                         destination_chat_id=:destination, destination_label=:label,
-                        disabled_at=:disabled_at, updated_at=clock_timestamp()
+                        disabled_at=:disabled_at, revoked_at=:revoked_at,
+                        last_error_code=CASE WHEN :reset THEN NULL ELSE last_error_code END,
+                        updated_at=clock_timestamp()
                     WHERE workspace_id=:space AND provider='telegram'"""),
             {
                 "space": store.workspace,
@@ -545,6 +585,8 @@ def _apply_verify(store: Store, me: MeResult, info: WebhookResult) -> Document:
                 "destination": destination,
                 "label": label,
                 "disabled_at": disabled_at,
+                "revoked_at": revoked_at,
+                "reset": reset,
             },
         )
     return state(store)
@@ -597,6 +639,10 @@ def enable(store: Store, body: Command) -> Document:
         row = connection_row(store, lock=True)
         if row is None or row["verified_at"] is None:
             raise StorageError(409, "verification_required", "Verify the Telegram bot first")
+        if row["status"] == "revoked":
+            raise StorageError(
+                409, "rebind_required", "Verify the Telegram bot again before re-enabling"
+            )
         if row["status"] == "enabled" and row["destination_chat_id"] == settings.allowed_chat_id:
             return state(store)
         _expire_telegram_approvals(store)
@@ -664,12 +710,30 @@ def revoke(store: Store, body: Command) -> Document:
 
 def updates(store: Store, limit: int, offset: int) -> list[Document]:
     rows = store.conn.execute(
-        text("""SELECT update_id, kind, status, command, created_at
+        text("""SELECT bot_id, update_id, kind, status, command, created_at
                 FROM telegram_updates WHERE workspace_id=:space
-                ORDER BY update_id DESC LIMIT :take OFFSET :skip"""),
+                ORDER BY update_id DESC, bot_id DESC LIMIT :take OFFSET :skip"""),
         {"space": store.workspace, "take": limit, "skip": offset},
     )
     return [dict(row) for row in rows.mappings()]
+
+
+def _poll_bot(workspace: UUID, client: Client) -> int | None:
+    me = client.get_me()
+    if not me.ok or me.bot_id is None or me.username is None:
+        if me.error_code == "invalid_credentials":
+            with database().begin() as conn:
+                fail_closed_connection(Store(conn, workspace), "invalid_credentials")
+        return None
+    with database().begin() as conn:
+        store = Store(conn, workspace)
+        row = connection_row(store)
+        if row is None or row["verified_at"] is None or row["bot_id"] is None:
+            return None
+        if row["bot_id"] != me.bot_id or row["bot_username"] != me.username:
+            fail_closed_connection(store, "bot_identity_mismatch")
+            return None
+    return int(me.bot_id)
 
 
 def poll_once(
@@ -691,26 +755,52 @@ def poll_once(
                 return 0
             if info.has_webhook:
                 raise PollingConflict("Webhook is configured")
+        bot_id = _poll_bot(workspace, client)
+        if bot_id is None:
+            return 0
         with database().begin() as conn:
-            last = conn.scalar(
-                text("SELECT last_update_id FROM telegram_poll_state WHERE workspace_id=:space"),
-                {"space": workspace},
+            state = (
+                conn.execute(
+                    text("""SELECT last_update_id,
+                               last_update_at <= clock_timestamp()-interval '7 days' AS inactive
+                        FROM telegram_poll_state
+                        WHERE workspace_id=:space AND bot_id=:bot FOR UPDATE"""),
+                    {"space": workspace, "bot": bot_id},
+                )
+                .mappings()
+                .one_or_none()
             )
-        offset = int(last) + 1 if last is not None else None
+            last: int | None
+            if state is not None and state["inactive"] and int(state["last_update_id"]) > 0:
+                conn.execute(
+                    text("""UPDATE telegram_poll_state
+                            SET last_update_id=0, last_update_at=clock_timestamp(),
+                                updated_at=clock_timestamp()
+                            WHERE workspace_id=:space AND bot_id=:bot"""),
+                    {"space": workspace, "bot": bot_id},
+                )
+                last = 0
+            else:
+                last = int(state["last_update_id"]) if state is not None else None
+        offset = last + 1 if last else None
         result = client.get_updates(offset)
         if not result.ok:
             if result.error_code == "conflict_webhook":
                 raise PollingConflict("Webhook is configured")
             return 0
+        max_id: int | None = None
         with database().begin() as conn:
             store = Store(conn, workspace)
             for raw in result.updates:
+                candidate = raw.get("update_id") if isinstance(raw, dict) else None
+                if isinstance(candidate, int) and not isinstance(candidate, bool):
+                    max_id = candidate if max_id is None else max(max_id, candidate)
                 try:
-                    process_update(store, raw, settings)
+                    process_update(store, raw, settings, bot_id=bot_id)
                 except InvalidUpdate:
-                    candidate = raw.get("update_id") if isinstance(raw, dict) else None
-                    if isinstance(candidate, int) and not isinstance(candidate, bool):
-                        _advance_poll_state(store, candidate)
+                    pass
+            if max_id is not None:
+                _advance_poll_state(store, bot_id, max_id)
         return len(result.updates)
     finally:
         if own:

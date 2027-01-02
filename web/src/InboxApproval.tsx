@@ -79,10 +79,12 @@ function TelegramPanel({ telegram, busy, act }: {
       {telegram.bot && <div><dt>Bot</dt><dd>@{telegram.bot.username}</dd></div>}
       <div><dt>Destination</dt><dd>{telegram.destination ? `${telegram.destination.label} · ${telegram.destination.chat_id}` : "No authorized destination bound"}</dd></div>
       <div><dt>Server switch</dt><dd>Live delivery {telegram.live_delivery_enabled ? "enabled" : "disabled"} · local simulation remains available</dd></div>
-      <div><dt>Incoming</dt><dd>Local polling {telegram.polling_enabled ? "enabled" : "disabled"} · webhook secret {telegram.webhook_secret_configured ? "configured" : "missing"}</dd></div>
+      <div><dt>Incoming</dt><dd>Mode {telegram.input_mode} · webhook secret {telegram.webhook_secret_configured ? "configured" : "missing"}</dd></div>
       {telegram.webhook_present && <div><dt>Webhook</dt><dd>A Telegram webhook is already configured on this bot</dd></div>}
       {telegram.last_error_code && <div><dt>Last error</dt><dd>{titleFor(telegram.last_error_code)}</dd></div>}
     </dl>
+    {status === "revoked" && <p className="approval-note">This connection is revoked. Verify the bot again to start a fresh rebind; live delivery then needs a fresh approval.</p>}
+    {status === "unverified" && telegram.bot && <p className="approval-note">The active bot credentials are not verified. Verify the bot before enabling live delivery.</p>}
     <p className="approval-note">Simulation never contacts Telegram. Live delivery needs an enabled connection, an explicit chat allowlist and a fresh approval bound to that destination.</p>
     <div className="approval-actions">
       {telegram.configured && <button type="button" disabled={busy} onClick={() => act("telegram.verify", key => api.verifyTelegram(key))}>Verify bot</button>}
@@ -94,50 +96,82 @@ function TelegramPanel({ telegram, busy, act }: {
   </section>
 }
 
-function DeliveryHistory({ deliveries, busy, act }: {
+function DeliveryHistory({ deliveries, error, busy, now, act, reload }: {
   deliveries: Delivery[]
+  error: string
   busy: boolean
+  now: number
   act: (scope: string, values: object, send: (key: string) => Promise<unknown>) => void
+  reload: () => void
 }) {
-  if (!deliveries.length) return null
+  if (!deliveries.length && !error) return null
   return <section className="delivery-history" aria-label="Telegram delivery history">
-    <h5>Telegram delivery history</h5>
-    {deliveries.map(delivery => <article className="delivery-record" key={delivery.id}>
-      <div className="delivery-head">
-        <strong>{titleFor(delivery.status)}</strong>
-        <span className="approval-note">Live Telegram · chat {delivery.destination_chat_id}</span>
-      </div>
-      <dl className="run-definitions">
-        <div><dt>Approval</dt><dd>Revision {delivery.approval_revision} · attempts {delivery.attempts}</dd></div>
-        <div><dt>Created</dt><dd><time dateTime={delivery.created_at}>{formatDate(delivery.created_at)}</time></dd></div>
-        {delivery.completed_at && <div><dt>Completed</dt><dd><time dateTime={delivery.completed_at}>{formatDate(delivery.completed_at)}</time></dd></div>}
-        {delivery.next_attempt_at && <div><dt>Retry after</dt><dd><time dateTime={delivery.next_attempt_at}>{formatDate(delivery.next_attempt_at)}</time></dd></div>}
-        {delivery.error_code && <div><dt>Reason</dt><dd>{titleFor(delivery.error_code)}{delivery.http_status ? ` · HTTP ${delivery.http_status}` : ""}</dd></div>}
-        {delivery.retry_after != null && <div><dt>Retry-After</dt><dd>{delivery.retry_after} seconds</dd></div>}
-        {delivery.reconciled_at && <div><dt>Reconciled</dt><dd><time dateTime={delivery.reconciled_at}>{formatDate(delivery.reconciled_at)}</time></dd></div>}
-      </dl>
-      <ol className="delivery-parts" aria-label="Telegram message parts">
-        {delivery.parts.map(part => <li key={part.part_index}>
-          <strong>Part {part.part_index}</strong> · {titleFor(part.status)} · attempts {part.attempts}
-          {part.provider_message_id != null && <> · Telegram message {part.provider_message_id}</>}
-          {part.sent_at && <> · <time dateTime={part.sent_at}>{formatDate(part.sent_at)}</time></>}
-          {part.error_code && <> · {titleFor(part.error_code)}{part.http_status ? ` (HTTP ${part.http_status})` : ""}</>}
-        </li>)}
-      </ol>
-      {delivery.status === "unknown" && <>
-        <p className="approval-note">The send may have reached Telegram, but Nexus did not receive a confirmed result. Check the chat, then reconcile. Automatic resend is blocked.</p>
-        <div className="approval-actions">
-          <button type="button" className="accent" disabled={busy} onClick={() => act("reconcile." + delivery.id + ".delivered", { outcome: "delivered" },
-            key => api.reconcileDelivery(delivery, "delivered", key))}>Mark delivered</button>
-          <button type="button" disabled={busy} onClick={() => act("reconcile." + delivery.id + ".not_delivered", { outcome: "not_delivered" },
-            key => api.reconcileDelivery(delivery, "not_delivered", key))}>Confirm not delivered</button>
+    <div className="delivery-head">
+      <h5>Telegram delivery history</h5>
+      <button type="button" disabled={busy} onClick={reload}>Reload history</button>
+    </div>
+    {error && <div className="run-message run-error" role="alert">{error}
+      <button type="button" disabled={busy} onClick={reload}>Retry history</button>
+    </div>}
+    {deliveries.map(delivery => {
+      const retryAt = delivery.next_attempt_at ? Date.parse(delivery.next_attempt_at) : NaN
+      const retryAllowed = !Number.isFinite(retryAt) || retryAt <= now
+      return <article className="delivery-record" key={delivery.id}>
+        <div className="delivery-head">
+          <strong>{titleFor(delivery.status)}</strong>
+          <span className="approval-note">Live Telegram · chat {delivery.destination_chat_id}</span>
         </div>
-      </>}
-      {(delivery.status === "ready" || delivery.status === "retryable") && <div className="approval-actions">
-        <button type="button" className="accent" disabled={busy} onClick={() => act("retry." + delivery.id, { updated: delivery.updated_at },
-          key => api.attemptDelivery(delivery, key))}>{delivery.status === "retryable" ? "Retry delivery" : "Continue delivery"}</button>
-      </div>}
-    </article>)}
+        <dl className="run-definitions">
+          <div><dt>Approval</dt><dd>Revision {delivery.approval_revision} · attempts {delivery.attempts}</dd></div>
+          <div><dt>Created</dt><dd><time dateTime={delivery.created_at}>{formatDate(delivery.created_at)}</time></dd></div>
+          {delivery.completed_at && <div><dt>Completed</dt><dd><time dateTime={delivery.completed_at}>{formatDate(delivery.completed_at)}</time></dd></div>}
+          {delivery.next_attempt_at && <div><dt>Retry after</dt><dd><time dateTime={delivery.next_attempt_at}>{formatDate(delivery.next_attempt_at)}</time></dd></div>}
+          {delivery.error_code && <div><dt>Reason</dt><dd>{titleFor(delivery.error_code)}{delivery.http_status ? ` · HTTP ${delivery.http_status}` : ""}</dd></div>}
+          {delivery.retry_after != null && <div><dt>Retry-After</dt><dd>{delivery.retry_after} seconds</dd></div>}
+          {delivery.reconciled_at && <div><dt>Reconciled</dt><dd><time dateTime={delivery.reconciled_at}>{formatDate(delivery.reconciled_at)}</time></dd></div>}
+        </dl>
+        <ol className="delivery-parts" aria-label="Telegram message parts">
+          {delivery.parts.map(part => <li key={part.part_index}>
+            <div>
+              <strong>Part {part.part_index}</strong> · {titleFor(part.status)} · attempts {part.attempts}
+              {part.provider_message_id != null && <> · Telegram message {part.provider_message_id}</>}
+              {part.sent_at && <> · <time dateTime={part.sent_at}>{formatDate(part.sent_at)}</time></>}
+              {part.error_code && <> · {titleFor(part.error_code)}{part.http_status ? ` (HTTP ${part.http_status})` : ""}</>}
+            </div>
+            {part.status === "unknown" && part.uncertainty_id && <div className="delivery-uncertainty">
+              <p className="approval-note">Exact uncertain part {part.part_index} · uncertainty {part.uncertainty_id}</p>
+              <pre>{part.text}</pre>
+              <div className="approval-actions">
+                <button type="button" className="accent" disabled={busy}
+                  onClick={() => act(
+                    `reconcile.${delivery.id}.${part.part_index}.${part.uncertainty_id}.delivered`,
+                    { part_index: part.part_index, uncertainty_id: part.uncertainty_id, outcome: "delivered" },
+                    key => api.reconcileDelivery(delivery, part.part_index, part.uncertainty_id!, "delivered", key),
+                  )}>Mark delivered</button>
+                <button type="button" disabled={busy}
+                  onClick={() => act(
+                    `reconcile.${delivery.id}.${part.part_index}.${part.uncertainty_id}.not_delivered`,
+                    { part_index: part.part_index, uncertainty_id: part.uncertainty_id, outcome: "not_delivered" },
+                    key => api.reconcileDelivery(delivery, part.part_index, part.uncertainty_id!, "not_delivered", key),
+                  )}>Confirm not delivered</button>
+              </div>
+            </div>}
+          </li>)}
+        </ol>
+        {delivery.status === "unknown" && <p className="approval-note">
+          The send may have reached Telegram, but Nexus did not receive a confirmed result. Check the chat and reconcile the exact uncertain part above. Automatic resend is blocked.
+        </p>}
+        {(delivery.status === "ready" || delivery.status === "retryable") && <div className="approval-actions">
+          <button type="button" className="accent" disabled={busy || !retryAllowed}
+            onClick={() => act("retry." + delivery.id, { updated: delivery.updated_at, status: delivery.status },
+              key => api.attemptDelivery(delivery, key))}>
+            {delivery.status === "retryable" ? "Retry delivery" : "Continue delivery"}
+          </button>
+          {delivery.status === "retryable" && delivery.next_attempt_at && !retryAllowed &&
+            <span className="approval-note">Retry available after <time dateTime={delivery.next_attempt_at}>{formatDate(delivery.next_attempt_at)}</time></span>}
+        </div>}
+      </article>
+    })}
   </section>
 }
 
@@ -150,6 +184,8 @@ function Review({ runId, nodeId, version, standup, localDay }: {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [deliveriesError, setDeliveriesError] = useState("")
+  const [deliveriesReady, setDeliveriesReady] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [clock, setClock] = useState(Date.now)
   const inFlight = useRef(false)
@@ -161,33 +197,62 @@ function Review({ runId, nodeId, version, standup, localDay }: {
   const status = latest && ["pending", "approved"].includes(latest.status) && expires <= clock ? "expired" : latest?.status
   const telegram = data?.telegram
   const liveAvailable = telegram?.status === "enabled" && telegram.live_delivery_enabled && !!telegram.destination
+  const deliveries = data?.deliveries ?? []
+  const currentDelivery = latest ? deliveries.find(delivery => delivery.approval_id === latest.id) : undefined
+
+  function reloadDeliveries() {
+    setDeliveriesError("")
+    setDeliveriesReady(false)
+    api.deliveries(runId, nodeId)
+      .then(list => {
+        setData(prev => prev ? { ...prev, deliveries: list } : prev)
+        setDeliveriesReady(true)
+      })
+      .catch(problem => setDeliveriesError(asProblem(problem).message))
+  }
 
   useEffect(() => {
     let active = true
-    Promise.all([
-      api.brief(runId, nodeId),
-      api.approvals(runId, nodeId),
-      api.telegramStatus().catch(() => undefined),
-      api.deliveries(runId, nodeId).catch(() => []),
-    ])
-      .then(([brief, approvals, status, deliveries]) => {
-        if (active) setData({ brief, approvals, telegram: status, deliveries })
+    setLoading(true)
+    setError("")
+    setDeliveriesError("")
+    setDeliveriesReady(false)
+    Promise.all([api.brief(runId, nodeId), api.approvals(runId, nodeId)])
+      .then(([brief, approvals]) => {
+        if (!active) return
+        setData({ brief, approvals, deliveries: [] })
+        setLoading(false)
+        api.telegramStatus()
+          .then(statusValue => { if (active) setData(prev => prev ? { ...prev, telegram: statusValue } : prev) })
+          .catch(() => {})
+        api.deliveries(runId, nodeId)
+          .then(list => {
+            if (active) {
+              setData(prev => prev ? { ...prev, deliveries: list } : prev)
+              setDeliveriesReady(true)
+            }
+          })
+          .catch(problem => { if (active) setDeliveriesError(asProblem(problem).message) })
       })
       .catch(problem => {
         if (active) {
           setData(undefined)
           setError(asProblem(problem).message)
+          setLoading(false)
         }
       })
-      .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [nodeId, refresh, runId])
 
   useEffect(() => {
-    if (!Number.isFinite(expires)) return
-    const timer = setTimeout(() => setClock(Date.now()), Math.max(0, expires - Date.now()))
+    const times = [expires, ...deliveries.map(delivery =>
+      delivery.next_attempt_at ? Date.parse(delivery.next_attempt_at) : NaN)]
+      .filter(Number.isFinite)
+    const future = times.filter(value => value > Date.now()).sort((a, b) => a - b)[0]
+    if (!Number.isFinite(future)) return
+    const timer = setTimeout(() => setClock(Date.now()), Math.max(0, future - Date.now() + 50))
     return () => clearTimeout(timer)
-  }, [expires])
+  }, [clock, deliveries, expires])
   useEffect(() => { recipientFocus.current?.focus() }, [!!draft])
 
   function reload() {
@@ -214,6 +279,9 @@ function Review({ runId, nodeId, version, standup, localDay }: {
         reload()
       } else {
         setError(asProblem(problem).message)
+        if (scope.startsWith("delivery.") || scope.startsWith("retry.") || scope.startsWith("reconcile.")) {
+          reloadDeliveries()
+        }
       }
     } finally {
       setBusy(false)
@@ -291,6 +359,7 @@ function Review({ runId, nodeId, version, standup, localDay }: {
           <div><dt>Initiator</dt><dd>{titleFor(latest.initiator)}</dd></div>
           <div><dt>Version</dt><dd>{version} · Proposal {latest.revision}</dd></div>
           <div><dt>Channel</dt><dd>{latest.provider === "telegram" ? `Live Telegram · ${latest.destination}` : "Local simulation"}</dd></div>
+          {latest.provider === "telegram" && <div><dt>Delivery</dt><dd>{currentDelivery ? titleFor(currentDelivery.status) : "Not started"}</dd></div>}
           <div><dt>Expires</dt><dd><time dateTime={latest.expires_at}>{formatDate(latest.expires_at)}</time></dd></div>
           {simulated && <div><dt>Simulated at</dt><dd><time dateTime={simulated}>{formatDate(simulated)}</time></dd></div>}
         </dl>
@@ -298,8 +367,13 @@ function Review({ runId, nodeId, version, standup, localDay }: {
       </div>}
       {!latest && !draft && <p>No delivery proposal yet</p>}
       {status === "approved" && !draft && latest?.provider !== "telegram" && <p className="approval-note">This revision is ready for a separate simulated send</p>}
-      {status === "approved" && !draft && latest?.provider === "telegram" && <p className="approval-note">
+      {status === "approved" && !draft && latest?.provider === "telegram" && !currentDelivery && deliveriesReady && !deliveriesError && <p className="approval-note">
         {liveAvailable ? "Approved for one live Telegram delivery to the bound destination" : "Telegram live delivery is unavailable. The approval cannot be sent until the connection and server switch are enabled"}
+      </p>}
+      {status === "approved" && !draft && latest?.provider === "telegram" && !deliveriesReady && !deliveriesError &&
+        <p className="approval-note" role="status">Checking delivery history before enabling a live send</p>}
+      {status === "approved" && !draft && latest?.provider === "telegram" && currentDelivery && <p className="approval-note">
+        This approval already has a live delivery in state {titleFor(currentDelivery.status)}. Use delivery history for valid retry or reconciliation actions.
       </p>}
       {status === "rejected" && <p className="approval-note">The original brief is still in your local Inbox</p>}
       {draft && <form className="proposal-form" onSubmit={event => {
@@ -343,8 +417,10 @@ function Review({ runId, nodeId, version, standup, localDay }: {
         {status === "approved" && latest && latest.provider !== "telegram" && <button className="accent" disabled={disabled}
           onClick={() => void mutate("simulate." + latest.id, { hash: latest.payload_hash },
             key => api.simulateApproval(latest, key))}>Simulate send</button>}
-        {status === "approved" && latest && latest.provider === "telegram" && <button className="accent" disabled={disabled || !liveAvailable}
-          onClick={() => sendTelegram(latest)}>Send via Telegram</button>}
+        {status === "approved" && latest && latest.provider === "telegram" && !currentDelivery &&
+          deliveriesReady && !deliveriesError &&
+          <button className="accent" disabled={disabled || !liveAvailable}
+            onClick={() => sendTelegram(latest)}>Send via Telegram</button>}
         {(!latest || editable) && <button className={latest ? undefined : "accent"} disabled={disabled}
           onClick={() => {
             const payload = latest ? { recipient: latest.recipient, text: latest.text } : initialPayload(brief, standup, localDay)
@@ -360,8 +436,9 @@ function Review({ runId, nodeId, version, standup, localDay }: {
       </div>}
       <TelegramPanel telegram={telegram} busy={disabled}
         act={(scope, send) => act(scope, send)} />
-      <DeliveryHistory deliveries={data.deliveries} busy={disabled}
-        act={(scope, values, send) => telegramAct(scope, values, send)} />
+      <DeliveryHistory deliveries={deliveries} error={deliveriesError} busy={disabled} now={clock}
+        act={(scope, values, send) => telegramAct(scope, values, send)}
+        reload={reloadDeliveries} />
     </>}
   </div>
 }

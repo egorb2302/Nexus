@@ -93,6 +93,12 @@ def clear_telegram() -> None:
         conn.execute(text("DELETE FROM external_deliveries"))
         conn.execute(text("DELETE FROM telegram_updates"))
         conn.execute(text("DELETE FROM telegram_poll_state"))
+        conn.execute(
+            text(
+                """DELETE FROM commands WHERE operation LIKE 'telegram-%'
+                   OR operation LIKE 'delivery:%' OR operation LIKE 'delivery-%'"""
+            )
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -529,7 +535,12 @@ def test_permanent_failure_and_unknown_reconciliation(
     assert len(fake.sends) == 2
     reconciled = request(
         f"deliveries/{ambiguous['id']}/reconcile",
-        {"outcome": "delivered", "idempotency_key": "mark"},
+        {
+            "outcome": "delivered",
+            "part_index": 1,
+            "uncertainty_id": unknown["parts"][0]["uncertainty_id"],
+            "idempotency_key": "mark",
+        },
     ).json()
     assert reconciled["status"] == "delivered" and reconciled["reconciled_at"]
     assert reconciled["parts"][0]["status"] == "delivered"
@@ -542,7 +553,12 @@ def test_permanent_failure_and_unknown_reconciliation(
     assert server_result["http_status"] == 500
     not_sent = request(
         f"deliveries/{server['id']}/reconcile",
-        {"outcome": "not_delivered", "idempotency_key": "not-sent"},
+        {
+            "outcome": "not_delivered",
+            "part_index": 1,
+            "uncertainty_id": server_result["parts"][0]["uncertainty_id"],
+            "idempotency_key": "not-sent",
+        },
     ).json()
     assert not_sent["status"] == "ready" and not_sent["parts"][0]["status"] == "pending"
     sent_after = attempt(server)
@@ -582,7 +598,12 @@ def test_crash_recovery_marks_unknown_and_never_blindly_resends(
     assert fake.sends == []
     ready = request(
         f"deliveries/{delivery['id']}/reconcile",
-        {"outcome": "not_delivered", "idempotency_key": "reconcile"},
+        {
+            "outcome": "not_delivered",
+            "part_index": 1,
+            "uncertainty_id": recovered["parts"][0]["uncertainty_id"],
+            "idempotency_key": "reconcile",
+        },
     ).json()
     assert ready["status"] == "ready"
     finished = attempt(ready)
@@ -646,6 +667,8 @@ def test_webhook_secret_validation_dedup_commands_and_polling_conflict(
 ) -> None:
     fake = install(monkeypatch)
     assert fake.sends == []
+    verified = request("integrations/telegram/verify", {"idempotency_key": "verify-webhook"})
+    assert verified.json()["status"] == "disabled"
     status = request("integrations/telegram/status").json()
     assert status["webhook_secret_configured"] is True
     headers = {"X-Telegram-Bot-Api-Secret-Token": SECRET}
@@ -672,10 +695,15 @@ def test_webhook_secret_validation_dedup_commands_and_polling_conflict(
 
     first = post(update, headers=headers)
     assert first.status_code == 200 and first.json()["duplicate"] is False
-    assert request("integrations/telegram/status").json()["status"] == "unverified"
+    current = request("integrations/telegram/status").json()
+    assert current["status"] == "disabled" and current["destination"] is None
     with database().connect() as conn:
-        assert conn.scalar(text("SELECT count(*) FROM integration_connections")) == 0
-    assert request("integrations/telegram/status").json()["destination"] is None
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM integration_connections WHERE status='disabled'")
+            )
+            == 1
+        )
     assert post(update, headers=headers).json()["duplicate"] is True
     assert (
         post(
@@ -720,7 +748,7 @@ def test_webhook_secret_validation_dedup_commands_and_polling_conflict(
     assert conflict_fake.offsets == []
     conflict_fake.webhook = WebhookResult(True, has_webhook=False)
     assert telegram.poll_once(DEMO_SPACE) == 1
-    assert conflict_fake.offsets == [104]
+    assert conflict_fake.offsets == [None]
     assert telegram.poll_once(DEMO_SPACE) == 1
     assert conflict_fake.offsets[-1] == 201
 

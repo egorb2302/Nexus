@@ -886,6 +886,8 @@ async def telegram_webhook(request: Request) -> JSONResponse:
     supplied = request.headers.get("x-telegram-bot-api-secret-token")
     if supplied is None or not hmac.compare_digest(supplied, settings.webhook_secret):
         return JSONResponse({"ok": False, "error": "invalid_secret"}, status_code=401)
+    if settings.polling_enabled:
+        return JSONResponse({"ok": False, "error": "polling_mode_active"}, status_code=409)
     declared = request.headers.get("content-length")
     if declared is not None:
         try:
@@ -902,7 +904,11 @@ async def telegram_webhook(request: Request) -> JSONResponse:
     try:
         raw = telegram.parse_webhook(bytes(body))
         with database().begin() as connection:
-            result = telegram.process_update(Store(connection), raw, settings)
+            store = Store(connection)
+            row = telegram.connection_row(store)
+            if row is None or row["verified_at"] is None or row["bot_id"] is None:
+                return JSONResponse({"ok": False, "error": "bot_not_verified"}, status_code=503)
+            result = telegram.process_update(store, raw, settings, bot_id=int(row["bot_id"]))
     except telegram.InvalidUpdate:
         return JSONResponse({"ok": False, "error": "invalid_update"}, status_code=400)
     except OperationalError:

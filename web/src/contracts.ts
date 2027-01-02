@@ -122,6 +122,7 @@ export type TelegramStatus = {
   live_delivery_enabled: boolean
   polling_enabled: boolean
   webhook_secret_configured: boolean
+  input_mode: "polling" | "webhook" | "disabled"
   status: "not_configured" | "unverified" | "disabled" | "enabled" | "revoked"
   connection_id: string | null
   generation: number | null
@@ -143,6 +144,7 @@ export type DeliveryPart = {
   error_code: string | null
   http_status: number | null
   provider_message_id: number | null
+  uncertainty_id: string | null
   attempts: number
   sent_at: string | null
   updated_at: string
