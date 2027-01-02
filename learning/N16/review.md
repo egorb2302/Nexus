@@ -1,6 +1,22 @@
 # N16 local verification
 
-Baseline `c6f2451`. Reviewed N16 commit `f6c990a` received an independent Codex review with nine findings. This correction pass fixed all findings and added permanent regression coverage; independent re-review has not run yet.
+Baseline `c6f2451`. First N16 commit `f6c990a` received independent Codex review with nine findings; first correction `6d86467`/`d95177c` fixed them and received a second independent review with three remaining findings (dispatch race/synchronization, identity failure preserving active send, legacy cursor attribution). This second correction pass fixes all three with additional permanent regression tests; another independent re-review has not run yet.
+
+## Second correction pass — red then green regression evidence
+
+New tests in `integration/test_telegram_review.py` (7 added, 19 total) reproduce every second-review scenario using `FakeClient` and disposable PostgreSQL only:
+
+1. **Post-fence revoke race** — pause worker immediately after `_fence` returns `send` before `send_message`; baseline at `d95177c` allowed revoke 200 and then sent one message. Fixed code holds workspace PostgreSQL session advisory dispatch lock across claim/fence/send/finish; revoke, disable, approval supersession, and competing attempt all return `409 delivery_in_progress`, connection remains enabled, delivery visible in `sending`; releasing worker sends once; subsequent revoke succeeds and no new dispatch occurs.
+2. **Post-fence lease/recovery/reconcile/new key race** — at same pause expire lease, run `recover_stale` (returns 0; skips in-flight), reconcile unknown part (409 in-flight), attempt new key (409 in-flight); release worker yields exactly one send. Separate real-worker-loss test with no session lock: expired sending row recovers to `unknown` with uncertainty token, reconcile `not_delivered` -> `ready`, fresh attempt sends once.
+3. **Invalid credentials during active send** — first worker paused inside fake `send_message` (2-part message), second attempt with distinct key gets `getMe` `invalid_credentials`. Second request blocks future work (connection disabled/unverified, destination cleared, approvals expired, queued cancelled) while status remains `sending`; first worker returns delivered `message_id=777`; result persists part 1 receipt, cancels remaining part 2, no duplicate send; restoring valid transport attempt returns cancelled without send. Unknown variant: first result `request_timeout` yields unknown with uncertainty token; second invalid credentials still blocks; duplicate attempt returns unknown no send; reconcile delivered succeeds (receipt preserved) and next attempt cancelled without send.
+4. **Legacy 0013 cursor/bot upgrade** — temporary DB seeded at 0013 with high shared cursor/update `5000` and verified connection row switched to bot B; upgrade head archives old history with `legacy_bot_id NULL`, leaves live update/poll tables empty; fake bot B polling starts offset `None`, delivers lower `42` and overlapping `5000` each once for B, second poll advances to 5001 without duplicate; legacy record remains visible via update history union. Also tested already-upgraded 0014 DB with guessed live rows/cursor: forward 0015 archives them with recorded bot id and clears live state.
+
+## Architecture and boundaries (second correction additions)
+
+- `nexus/locks.py`: workspace-scoped PostgreSQL advisory lock key (`nexus:telegram-dispatch:<workspace>`). Attempts use session try-lock held across final authorization/claim, fence, transport call, outcome commit and continuation; competing lifecycle/approval/source/inbox/reconcile/recovery operations use transaction try-lock and fail closed `409 delivery_in_progress` or skip recovery while active. `try_lock` also treats unexpired `sending` lease as in-flight even if a session lock connection is lost. No DB transaction is held across HTTP; work transactions remain short.
+- Durable ownership remains the delivery row `status='sending'`, `attempt_token`, `lease_until`, per-part statuses and uncertainty tokens. Worker loss/connection loss releases session lock; due recovery acquires try-lock, marks in-flight part unknown or pre-send ready; stale worker token checks prevent overwrite/send.
+- Invalid credentials in a competing attempt calls fail-closed connection transition without touching active `sending` rows/tokens; queued ready/retryable cancel, approvals expire, destination clears, verified flag clears; active worker receipt persists; connection error writes only when connection still enabled so fail-closed reason remains.
+- Migration 0014 now creates `telegram_updates_legacy` and `telegram_poll_state_legacy`, moves unverifiable 0013 history there with `legacy_bot_id NULL`, clears live tables before adding bot-partitioned PKs. Forward migration 0015 archives/clears existing live 0014 update/cursor state (with recorded bot id) for already-upgraded DBs; API update history lists live `source='live'` and archive `source='legacy'`. Schema version `0015`.
 
 ## Correction pass — red then green evidence
 
@@ -45,15 +61,15 @@ After fixes all 12 new regression tests pass (the restart-same-bot test was gree
 
 - `uv run --locked python -m ruff format --check nexus migrations tests integration scripts`: passed.
 - `uv run --locked python -m ruff check nexus migrations tests integration scripts`: passed.
-- `uv run --locked python -m mypy nexus tests scripts migrations integration`: passed on 93 files.
+- `uv run --locked python -m mypy nexus tests scripts migrations integration`: passed on 95 files.
 - `uv run --locked python -m pytest`: 167 Python unit tests passed.
-- `uv run --locked python -m pytest integration`: 144 PostgreSQL integration tests passed (17 original N16 + 12 review regression tests added; 115 existing baseline preserved).
+- `uv run --locked python -m pytest integration`: 151 PostgreSQL integration tests passed (17 original N16 + 19 review regression tests including 7 new second-correction tests; 115 existing baseline preserved).
 - `npm --prefix web run build`: TypeScript + Vite production build passed (existing third-party directive/bundle-size warnings only).
 - `npm --prefix web test`: 17 web unit tests passed.
-- `uv run --locked python scripts/check_editor.py`: clean API image build passed; 15 Playwright/Edge cases passed including 4 Telegram UI scenarios (connection/channel binding; history error + lost response terminal; retryable retry terminal; exact uncertain part + stale reconciliation).
-- `uv run --locked python scripts/check.py`: passed (Ruff, mypy on 93 files, 167 Python unit tests).
-- `uv run --locked python scripts/check.py --compose`: passed (Ruff, mypy, 167 unit tests, 144 PostgreSQL integration tests, clean API and demo Docker image builds, both Compose config checks, matching local/Compose JSON at two dates, restart/sources/daily/schedule/knowledge/agent demos; disposable stacks removed; live delivery and polling disabled, no real Telegram messages).
-- Migration compatibility: isolated temporary database upgraded 0013 -> head preserving history and backfills verified by integration test; downgrade guards tested. No personal volumes touched.
+- `uv run --locked python scripts/check_editor.py`: clean API image build passed; 15 Playwright/Edge cases passed including 4 Telegram UI scenarios (unchanged this pass).
+- `uv run --locked python scripts/check.py`: passed (Ruff, mypy on 95 files, 167 Python unit tests).
+- `uv run --locked python scripts/check.py --compose`: passed (Ruff, mypy on 95 files, 167 unit tests, 151 PostgreSQL integration tests, clean API and demo Docker image builds, both Compose config checks, matching local/Compose JSON at two dates, restart/sources/daily/schedule/knowledge/agent demos; disposable stacks removed; live delivery/polling disabled, fake tests only).
+- Migration compatibility: isolated temporary DBs tested 0013 -> 0015 archive/clear behavior and 0014 -> 0015 cleanup for already-upgraded DBs; empty downgrade conftest path verified within integration suite; no personal volumes touched.
 
 ## Historical live verification (pre-correction `f6c990a`, preserved distinction)
 

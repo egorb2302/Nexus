@@ -1,6 +1,7 @@
 import asyncio
 import os
 from threading import Event, Thread
+from typing import cast
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,6 +15,7 @@ from nexus import deliveries, telegram
 from nexus.api import app
 from nexus.database import DEMO_SPACE, SCHEMA, database
 from nexus.revisions import Command, Document
+from nexus.storage import Store
 from nexus.telegram import MeResult, SendResult, WebhookResult
 
 from .test_daily import daily, item
@@ -363,7 +365,7 @@ def test_paused_worker_lease_expiry_is_fenced_before_dispatch(
                     WHERE delivery_id=:id"""),
             {"id": UUID(delivery["id"])},
         )
-    assert deliveries.recover_stale(DEMO_SPACE) >= 1
+    assert deliveries.recover_stale(DEMO_SPACE) == 0
     gate.set()
     thread.join(10)
     assert not thread.is_alive()
@@ -676,25 +678,32 @@ def test_upgrade_from_0013_preserves_history(monkeypatch: pytest.MonkeyPatch) ->
                 {"ws": ws, "deliv": delivery_id},
             )
         alembic_command.upgrade(cfg, "head")
-        assert SCHEMA == "0014"
+        assert SCHEMA == "0015"
         with database().connect() as conn:
-            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0014"
-            update = (
-                conn.execute(text("SELECT bot_id,update_id,status FROM telegram_updates"))
+            assert conn.scalar(text("SELECT version_num FROM alembic_version")) == "0015"
+            assert conn.scalar(text("SELECT count(*) FROM telegram_updates")) == 0
+            assert conn.scalar(text("SELECT count(*) FROM telegram_poll_state")) == 0
+            legacy = [
+                dict(row)
+                for row in conn.execute(
+                    text("""SELECT legacy_bot_id, update_id, status
+                        FROM telegram_updates_legacy""")
+                )
                 .mappings()
-                .one()
-            )
-            assert update == {"bot_id": 555, "update_id": 42, "status": "accepted"}
-            state = (
+                .all()
+            ]
+            assert legacy == [{"legacy_bot_id": None, "update_id": 42, "status": "accepted"}]
+            legacy_state = (
                 conn.execute(
-                    text("""SELECT bot_id,last_update_id,last_update_at
-                        FROM telegram_poll_state""")
+                    text("""SELECT legacy_bot_id, last_update_id, last_update_at
+                        FROM telegram_poll_state_legacy""")
                 )
                 .mappings()
                 .one()
             )
-            assert state["bot_id"] == 555 and state["last_update_id"] == 42
-            assert state["last_update_at"] is not None
+            assert legacy_state["legacy_bot_id"] is None
+            assert legacy_state["last_update_id"] == 42
+            assert legacy_state["last_update_at"] is not None
             part = (
                 conn.execute(text("SELECT text,status,uncertainty_id FROM external_delivery_parts"))
                 .mappings()
@@ -718,6 +727,429 @@ def test_upgrade_from_0013_preserves_history(monkeypatch: pytest.MonkeyPatch) ->
                             WHERE id=:id"""),
                     {"d": CHAT, "id": approval_id},
                 )
+    finally:
+        database.cache_clear()
+        if old_env is None:
+            os.environ.pop("NEXUS_DATABASE_URL", None)
+        else:
+            os.environ["NEXUS_DATABASE_URL"] = old_env
+        database.cache_clear()
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+
+def _fence_pause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Event, Event, dict[str, object]]:
+    real_fence = deliveries._fence
+    entered, gate = Event(), Event()
+    holder: dict[str, object] = {"paused": False}
+
+    def paused_fence(
+        workspace: UUID,
+        delivery_id: UUID,
+        token: UUID,
+        part_index: int,
+        settings: telegram.Config,
+        runtime_bot: tuple[int, str] | None,
+    ) -> Document:
+        result = real_fence(workspace, delivery_id, token, part_index, settings, runtime_bot)
+        if result.get("action") == "send" and not holder["paused"]:
+            holder["paused"] = True
+            entered.set()
+            assert gate.wait(10)
+        return result
+
+    monkeypatch.setattr(deliveries, "_fence", paused_fence)
+    return entered, gate, holder
+
+
+def test_post_fence_dispatch_is_visible_to_revoke_and_new_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install(monkeypatch, fake=FakeClient(me=MeResult(True, 111, "bot_a")))
+    verify_enable()
+    root = inbox()
+    approved = approve(telegram_proposal(root, "Post-fence dispatch"))
+    delivery = create_delivery(approved)
+    entered, gate, _ = _fence_pause(monkeypatch)
+    worker_result: dict[str, object] = {}
+
+    def worker() -> None:
+        try:
+            worker_result["value"] = deliveries.attempt(
+                DEMO_SPACE,
+                UUID(delivery["id"]),
+                Command(idempotency_key="post-fence-one"),
+            )
+        except BaseException as error:
+            worker_result["error"] = error
+
+    thread = Thread(target=worker, daemon=True)
+    thread.start()
+    assert entered.wait(10)
+    assert fake.sends == []
+    in_flight = request(f"deliveries/{delivery['id']}").json()
+    assert in_flight["status"] == "sending"
+    revoked = request("integrations/telegram/revoke", {"idempotency_key": "race-revoke"}, 409)
+    assert revoked.json()["code"] == "delivery_in_progress"
+    disable = request("integrations/telegram/disable", {"idempotency_key": "race-disable"}, 409)
+    assert disable.json()["code"] == "delivery_in_progress"
+    supersede = request(
+        f"{root}/approvals",
+        {
+            "idempotency_key": "race-supersede",
+            "recipient": f"telegram:{CHAT}",
+            "text": "Changed while dispatching",
+            "provider": "telegram",
+            "destination": CHAT,
+            "previous_id": approved["id"],
+        },
+        409,
+    )
+    assert supersede.json()["code"] == "delivery_in_progress"
+    competing = request(
+        f"deliveries/{delivery['id']}/attempt", {"idempotency_key": "race-second"}, 409
+    )
+    assert competing.json()["code"] == "delivery_in_progress"
+    assert request("integrations/telegram/status").json()["status"] == "enabled"
+    assert fake.sends == []
+    gate.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    if "error" in worker_result:
+        raise worker_result["error"]  # type: ignore[misc]
+    result = worker_result["value"]
+    assert isinstance(result, dict) and result["status"] == "delivered"
+    assert len(fake.sends) == 1
+    revoked_after = request(
+        "integrations/telegram/revoke", {"idempotency_key": "race-revoke-after"}
+    ).json()
+    assert revoked_after["status"] == "revoked"
+    assert attempt(delivery, key="after-revoke")["status"] == "delivered"
+    assert len(fake.sends) == 1
+
+
+def test_post_fence_dispatch_blocks_expired_lease_recovery_reconcile_and_new_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install(monkeypatch, fake=FakeClient(me=MeResult(True, 111, "bot_a")))
+    verify_enable()
+    approved = approve(telegram_proposal(inbox(), "Still in flight"))
+    delivery = create_delivery(approved)
+    entered, gate, _ = _fence_pause(monkeypatch)
+    worker_result: dict[str, object] = {}
+
+    def worker() -> None:
+        try:
+            worker_result["value"] = deliveries.attempt(
+                DEMO_SPACE,
+                UUID(delivery["id"]),
+                Command(idempotency_key="post-fence-lease"),
+            )
+        except BaseException as error:
+            worker_result["error"] = error
+
+    thread = Thread(target=worker, daemon=True)
+    thread.start()
+    assert entered.wait(10)
+    with database().begin() as conn:
+        conn.execute(
+            text("""UPDATE external_deliveries
+                    SET lease_until=clock_timestamp()-interval '1 second'
+                    WHERE delivery_id=:id"""),
+            {"id": UUID(delivery["id"])},
+        )
+    assert deliveries.recover_stale(DEMO_SPACE) == 0
+    rec = request(
+        f"deliveries/{delivery['id']}/reconcile",
+        {
+            "idempotency_key": "race-reconcile",
+            "outcome": "not_delivered",
+            "part_index": 1,
+            "uncertainty_id": str(uuid4()),
+        },
+        409,
+    )
+    assert rec.json()["code"] == "delivery_in_progress"
+    new_attempt = request(
+        f"deliveries/{delivery['id']}/attempt", {"idempotency_key": "race-new"}, 409
+    )
+    assert new_attempt.json()["code"] == "delivery_in_progress"
+    assert fake.sends == []
+    gate.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    if "error" in worker_result:
+        raise worker_result["error"]  # type: ignore[misc]
+    result = worker_result["value"]
+    assert isinstance(result, dict) and result["status"] == "delivered"
+    assert len(fake.sends) == 1
+    assert fake.sends[0][1] == "Still in flight"
+
+
+def test_worker_loss_releases_dispatch_ownership_for_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install(monkeypatch, fake=FakeClient(me=MeResult(True, 111, "bot_a")))
+    verify_enable()
+    approved = approve(telegram_proposal(inbox(), "Recover after loss"))
+    delivery = create_delivery(approved)
+    token = uuid4()
+    with database().begin() as conn:
+        conn.execute(
+            text("""UPDATE external_deliveries
+                    SET status='sending', attempts=1, attempt_token=:token,
+                        attempt_started_at=clock_timestamp(),
+                        lease_until=clock_timestamp()-interval '1 second'
+                    WHERE delivery_id=:id"""),
+            {"id": UUID(delivery["id"]), "token": token},
+        )
+        conn.execute(
+            text("""UPDATE external_delivery_parts
+                    SET status='sending', attempts=1
+                    WHERE delivery_id=:id"""),
+            {"id": UUID(delivery["id"])},
+        )
+    assert deliveries.recover_stale(DEMO_SPACE) == 1
+    unknown = request(f"deliveries/{delivery['id']}").json()
+    assert unknown["status"] == "unknown" and unknown["parts"][0]["uncertainty_id"]
+    ready = _run_reconcile(
+        delivery,
+        outcome="not_delivered",
+        uncertainty_id=unknown["parts"][0]["uncertainty_id"],
+        key="after-loss-reconcile",
+    ).json()
+    assert ready["status"] == "ready"
+    sent = attempt(delivery, key="after-loss-send")
+    assert sent["status"] == "delivered"
+    assert len(fake.sends) == 1
+
+
+@pytest.mark.parametrize(
+    "first_result",
+    [
+        SendResult("delivered", message_id=777, http_status=200),
+        SendResult("unknown", error_code="request_timeout"),
+    ],
+)
+def test_invalid_credentials_second_attempt_preserves_active_send(
+    monkeypatch: pytest.MonkeyPatch, first_result: SendResult
+) -> None:
+    message = "Часть сообщения 😀\n" * 250
+    assert len(telegram.split_message(message)) >= 2
+    started, release = Event(), Event()
+
+    def hold(chat_id: str, text: str) -> None:
+        started.set()
+        assert release.wait(10)
+
+    fake = install(
+        monkeypatch,
+        fake=FakeClient(send_results=[first_result], on_send=hold, me=MeResult(True, 111, "bot_a")),
+    )
+    verify_enable()
+    approved = approve(telegram_proposal(inbox(), message))
+    delivery = create_delivery(approved)
+    worker_result: dict[str, object] = {}
+
+    def worker() -> None:
+        try:
+            worker_result["value"] = deliveries.attempt(
+                DEMO_SPACE,
+                UUID(delivery["id"]),
+                Command(idempotency_key="active-send"),
+            )
+        except BaseException as error:
+            worker_result["error"] = error
+
+    thread = Thread(target=worker, daemon=True)
+    thread.start()
+    assert started.wait(10)
+    invalid = FakeClient(me=MeResult(False, error_code="invalid_credentials", http_status=401))
+    monkeypatch.setattr(telegram, "transport", lambda settings: invalid)
+    second = request(
+        f"deliveries/{delivery['id']}/attempt", {"idempotency_key": "invalid-second"}
+    ).json()
+    assert second["status"] == "sending"
+    assert invalid.sends == []
+    status = request("integrations/telegram/status").json()
+    assert status["status"] in {"unverified", "disabled"}
+    assert status["destination"] is None
+    release.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    if "error" in worker_result:
+        raise worker_result["error"]  # type: ignore[misc]
+    result = worker_result["value"]
+    assert isinstance(result, dict)
+    assert len(fake.sends) == 1
+    if first_result.status == "delivered":
+        assert result["status"] == "cancelled"
+        assert result["parts"][0]["status"] == "delivered"
+        assert result["parts"][0]["provider_message_id"] == 777
+        assert result["parts"][1]["status"] == "cancelled"
+    else:
+        assert result["status"] == "unknown"
+        assert result["parts"][0]["status"] == "unknown"
+        assert result["parts"][0]["uncertainty_id"]
+        assert result["parts"][1]["status"] == "pending"
+        monkeypatch.setattr(telegram, "transport", lambda settings: fake)
+        duplicate = attempt(delivery, key="after-invalid")
+        assert duplicate["status"] == "unknown"
+        assert len(fake.sends) == 1
+        reconciled = _run_reconcile(
+            delivery,
+            outcome="delivered",
+            uncertainty_id=str(result["parts"][0]["uncertainty_id"]),
+            key="reconcile-after-invalid",
+        ).json()
+        assert reconciled["status"] == "ready"
+        assert reconciled["parts"][0]["status"] == "delivered"
+        blocked = attempt(delivery, key="after-invalid-reconcile")
+        assert blocked["status"] == "cancelled"
+        assert len(fake.sends) == 1
+
+
+def test_upgrade_from_0013_ignores_shared_cursor_for_verified_bot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = database()
+    original_url = original.url
+    admin = create_engine(
+        original_url.set(database="postgres"),
+        isolation_level="AUTOCOMMIT",
+    )
+    name = "nexus_n16_" + uuid4().hex[:12]
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    temp_url = original_url.set(database=name)
+    old_env = os.environ.get("NEXUS_DATABASE_URL")
+    try:
+        monkeypatch.setenv("NEXUS_DATABASE_URL", temp_url.render_as_string(hide_password=False))
+        database.cache_clear()
+        cfg = Config("alembic.ini")
+        alembic_command.upgrade(cfg, "0013")
+        with database().begin() as conn:
+            conn.execute(
+                text("""INSERT INTO integration_connections(workspace_id,provider,status,
+                           generation,bot_id,bot_username,verified_at)
+                        VALUES (:ws,'telegram','disabled',1,222,'bot_b',clock_timestamp())"""),
+                {"ws": DEMO_SPACE},
+            )
+            conn.execute(
+                text("""INSERT INTO telegram_updates(workspace_id,update_id,kind,status,command)
+                        VALUES (:ws,5000,'message','accepted','/start')"""),
+                {"ws": DEMO_SPACE},
+            )
+            conn.execute(
+                text("""INSERT INTO telegram_poll_state(workspace_id,last_update_id)
+                        VALUES (:ws,5000)"""),
+                {"ws": DEMO_SPACE},
+            )
+        alembic_command.upgrade(cfg, "head")
+        assert SCHEMA == "0015"
+        with database().connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM telegram_updates")) == 0
+            assert conn.scalar(text("SELECT count(*) FROM telegram_poll_state")) == 0
+            assert conn.scalar(text("SELECT count(*) FROM telegram_updates_legacy")) == 1
+            assert conn.scalar(text("SELECT count(*) FROM telegram_poll_state_legacy")) == 1
+        fake = FakeClient(
+            me=MeResult(True, 222, "bot_b"),
+            updates=[
+                {"update_id": 42, "message": {"chat": {"id": int(CHAT)}, "text": "/start"}},
+                {"update_id": 5000, "message": {"chat": {"id": int(CHAT)}, "text": "/start"}},
+            ],
+        )
+        settings = telegram.Config(
+            token="333333333:" + "C" * 35,
+            allowed_chat_id=CHAT,
+            webhook_secret=SECRET,
+            delivery_enabled=True,
+            polling_enabled=True,
+        )
+        assert (
+            telegram.poll_once(DEMO_SPACE, settings=settings, client=cast(telegram.Client, fake))
+            == 2
+        )
+        assert fake.offsets == [None]
+        with database().connect() as conn:
+            rows = conn.execute(
+                text("""SELECT update_id, status FROM telegram_updates
+                        WHERE bot_id=222 ORDER BY update_id""")
+            ).all()
+            assert rows == [(42, "accepted"), (5000, "accepted")]
+            assert (
+                conn.scalar(text("SELECT last_update_id FROM telegram_poll_state WHERE bot_id=222"))
+                == 5000
+            )
+            store = Store(conn, DEMO_SPACE)
+            listed = telegram.updates(store, 10, 0)
+            assert any(item["source"] == "legacy" and item["update_id"] == 5000 for item in listed)
+        assert (
+            telegram.poll_once(DEMO_SPACE, settings=settings, client=cast(telegram.Client, fake))
+            == 2
+        )
+        assert fake.offsets[-1] == 5001
+        with database().connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM telegram_updates WHERE bot_id=222")) == 2
+    finally:
+        database.cache_clear()
+        if old_env is None:
+            os.environ.pop("NEXUS_DATABASE_URL", None)
+        else:
+            os.environ["NEXUS_DATABASE_URL"] = old_env
+        database.cache_clear()
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+
+def test_upgrade_from_0014_archives_guessed_rows_and_clears_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = database()
+    original_url = original.url
+    admin = create_engine(
+        original_url.set(database="postgres"),
+        isolation_level="AUTOCOMMIT",
+    )
+    name = "nexus_n16_" + uuid4().hex[:12]
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    temp_url = original_url.set(database=name)
+    old_env = os.environ.get("NEXUS_DATABASE_URL")
+    try:
+        monkeypatch.setenv("NEXUS_DATABASE_URL", temp_url.render_as_string(hide_password=False))
+        database.cache_clear()
+        cfg = Config("alembic.ini")
+        alembic_command.upgrade(cfg, "0014")
+        with database().begin() as conn:
+            conn.execute(
+                text("""INSERT INTO telegram_updates
+                        (workspace_id,bot_id,update_id,kind,status,command)
+                        VALUES (:ws,222,5000,'message','accepted','/start')"""),
+                {"ws": DEMO_SPACE},
+            )
+            conn.execute(
+                text("""INSERT INTO telegram_poll_state
+                        (workspace_id,bot_id,last_update_id,last_update_at)
+                        VALUES (:ws,222,5000,clock_timestamp())"""),
+                {"ws": DEMO_SPACE},
+            )
+        alembic_command.upgrade(cfg, "head")
+        with database().connect() as conn:
+            assert conn.scalar(text("SELECT count(*) FROM telegram_updates")) == 0
+            assert conn.scalar(text("SELECT count(*) FROM telegram_poll_state")) == 0
+            legacy = conn.execute(
+                text("SELECT legacy_bot_id,update_id FROM telegram_updates_legacy")
+            ).all()
+            assert legacy == [(222, 5000)]
+            legacy_state = conn.execute(
+                text("SELECT legacy_bot_id,last_update_id FROM telegram_poll_state_legacy")
+            ).all()
+            assert legacy_state == [(222, 5000)]
     finally:
         database.cache_clear()
         if old_env is None:

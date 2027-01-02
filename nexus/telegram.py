@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from . import locks
 from .database import DEMO_SPACE, StorageError, database, unavailable
 from .revisions import Command, Document, digest
 from .storage import Store
@@ -531,6 +532,7 @@ def fail_closed_connection(store: Store, reason: str) -> None:
 
 
 def _apply_verify(store: Store, me: MeResult, info: WebhookResult) -> Document:
+    locks.require_lock(store)
     row = connection_row(store, lock=True)
     identity_changed = bool(
         row
@@ -636,6 +638,7 @@ def enable(store: Store, body: Command) -> Document:
             raise StorageError(
                 409, "allowlist_missing", "Set an explicit Telegram chat allowlist before enabling"
             )
+        locks.require_lock(store)
         row = connection_row(store, lock=True)
         if row is None or row["verified_at"] is None:
             raise StorageError(409, "verification_required", "Verify the Telegram bot first")
@@ -667,6 +670,7 @@ def enable(store: Store, body: Command) -> Document:
 
 def disable(store: Store, body: Command) -> Document:
     def apply() -> Document:
+        locks.require_lock(store)
         row = connection_row(store, lock=True)
         if row is None or row["verified_at"] is None:
             raise StorageError(409, "not_configured", "Telegram is not verified")
@@ -688,6 +692,7 @@ def disable(store: Store, body: Command) -> Document:
 
 def revoke(store: Store, body: Command) -> Document:
     def apply() -> Document:
+        locks.require_lock(store)
         row = connection_row(store, lock=True)
         if row is None or row["verified_at"] is None:
             raise StorageError(409, "not_configured", "Telegram is not verified")
@@ -710,9 +715,18 @@ def revoke(store: Store, body: Command) -> Document:
 
 def updates(store: Store, limit: int, offset: int) -> list[Document]:
     rows = store.conn.execute(
-        text("""SELECT bot_id, update_id, kind, status, command, created_at
-                FROM telegram_updates WHERE workspace_id=:space
-                ORDER BY update_id DESC, bot_id DESC LIMIT :take OFFSET :skip"""),
+        text("""SELECT bot_id, update_id, kind, status, command, created_at, source
+                FROM (
+                    SELECT bot_id, update_id, kind, status, command, created_at,
+                           'live' AS source
+                    FROM telegram_updates WHERE workspace_id=:space
+                    UNION ALL
+                    SELECT legacy_bot_id AS bot_id, update_id, kind, status, command,
+                           created_at, 'legacy' AS source
+                    FROM telegram_updates_legacy WHERE workspace_id=:space
+                ) combined
+                ORDER BY created_at DESC, update_id DESC, bot_id DESC
+                LIMIT :take OFFSET :skip"""),
         {"space": store.workspace, "take": limit, "skip": offset},
     )
     return [dict(row) for row in rows.mappings()]

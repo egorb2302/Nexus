@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 
+from . import locks
 from .database import StorageError
 from .revisions import Command, Document, digest
 from .sources import Sources
@@ -210,7 +211,7 @@ def create(store: Store, run: UUID, node: str, body: Proposal) -> Document:
             generation = int(connection["generation"])
         latest = (
             store.conn.execute(
-                text("""SELECT id, revision, status FROM approvals
+                text("""SELECT id, revision, status, provider FROM approvals
                     WHERE workspace_id=:space AND run_id=:run AND node_id=:node
                     ORDER BY revision DESC LIMIT 1"""),
                 pin,
@@ -218,6 +219,8 @@ def create(store: Store, run: UUID, node: str, body: Proposal) -> Document:
             .mappings()
             .first()
         )
+        if body.provider == "telegram" or (latest is not None and latest["provider"] is not None):
+            locks.require_lock(store)
         if (latest["id"] if latest else None) != body.previous_id:
             raise stale()
         if latest:
@@ -272,6 +275,8 @@ def _transition(store: Store, approval: UUID, body: Confirmation, target: str) -
     operation = "simulate" if simulated else "decision"
 
     def apply() -> Document:
+        if row["provider"] is not None:
+            locks.require_lock(store)
         if simulated and row["provider"] is not None:
             raise StorageError(409, "live_channel", "Use live Telegram delivery for this approval")
         if body.payload_hash != row["payload_hash"] or body.payload_hash != _hash(

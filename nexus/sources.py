@@ -276,8 +276,10 @@ class Sources:
         return {**snapshot, "notes": items}
 
     def revoke(self, source: UUID) -> Document:
+        from . import locks
         from .execution import ACTIVE, Execution
 
+        locks.require_lock(self.store)
         if self.info(source, lock=True)["revoked_at"]:
             return self.info(source)
         params = {"space": self.space, "id": source}

@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import text
 
-from . import approvals, telegram
+from . import approvals, locks, telegram
 from .database import DEMO_SPACE, StorageError, database
 from .revisions import Command, Document, digest
 from .sources import Sources
@@ -492,9 +492,12 @@ def _prepare_client(
     if me.error_code == "invalid_credentials":
         with database().begin() as conn:
             store = Store(conn, workspace)
+            _row(store, delivery_id)
+            telegram.fail_closed_connection(store, "invalid_credentials")
+        with database().begin() as conn:
+            store = Store(conn, workspace)
             probe = _row(store, delivery_id)
             approvals.lock_item(store, probe["run_id"], probe["node_id"])
-            _fail_closed_delivery(store, delivery_id, "invalid_credentials")
             return None, None, _record(store, delivery_id)
     raise StorageError(
         502,
@@ -823,7 +826,8 @@ def _finish(
                     text("""UPDATE integration_connections
                             SET last_error_code=NULL, last_error_at=NULL,
                                 updated_at=clock_timestamp()
-                            WHERE workspace_id=:space AND provider='telegram'"""),
+                            WHERE workspace_id=:space AND provider='telegram'
+                          AND status='enabled'"""),
                     {"space": workspace},
                 )
                 return {"action": "next", "record": _record(store, delivery_id)}
@@ -841,7 +845,8 @@ def _finish(
                 text("""UPDATE integration_connections
                         SET last_error_code=NULL, last_error_at=NULL,
                             updated_at=clock_timestamp()
-                        WHERE workspace_id=:space AND provider='telegram'"""),
+                        WHERE workspace_id=:space AND provider='telegram'
+                          AND status='enabled'"""),
                 {"space": workspace},
             )
             return {"action": "stop", "record": _record(store, delivery_id)}
@@ -870,7 +875,8 @@ def _finish(
                 text("""UPDATE integration_connections
                         SET last_error_code=:error, last_error_at=clock_timestamp(),
                             updated_at=clock_timestamp()
-                        WHERE workspace_id=:space AND provider='telegram'"""),
+                        WHERE workspace_id=:space AND provider='telegram'
+                          AND status='enabled'"""),
                 {"space": workspace, "error": result.error_code},
             )
             return {"action": "stop", "record": _record(store, delivery_id)}
@@ -901,7 +907,8 @@ def _finish(
                 text("""UPDATE integration_connections
                         SET last_error_code=:error, last_error_at=clock_timestamp(),
                             updated_at=clock_timestamp()
-                        WHERE workspace_id=:space AND provider='telegram'"""),
+                        WHERE workspace_id=:space AND provider='telegram'
+                          AND status='enabled'"""),
                 {"space": workspace, "error": result.error_code},
             )
             return {"action": "stop", "record": _record(store, delivery_id)}
@@ -923,7 +930,8 @@ def _finish(
             text("""UPDATE integration_connections
                     SET last_error_code=:error, last_error_at=clock_timestamp(),
                         updated_at=clock_timestamp()
-                    WHERE workspace_id=:space AND provider='telegram'"""),
+                    WHERE workspace_id=:space AND provider='telegram'
+                      AND status='enabled'"""),
             {"space": workspace, "error": result.error_code},
         )
         return {"action": "stop", "record": _record(store, delivery_id)}
@@ -938,32 +946,35 @@ def attempt(workspace: UUID, delivery_id: UUID, body: Command) -> Document:
     if preflight is not None:
         return preflight
     try:
-        outcome = _claim(workspace, delivery_id, body, settings, runtime_bot)
-        if outcome["action"] == "stop":
-            return cast(Document, outcome["record"])
-        if client is None:
-            return cast(Document, outcome["record"])
-        while outcome["action"] == "send":
-            fence = _fence(
-                workspace,
-                delivery_id,
-                outcome["token"],
-                outcome["part_index"],
-                settings,
-                runtime_bot,
-            )
-            if fence["action"] != "send":
-                return cast(Document, fence["record"])
-            result = client.send_message(fence["destination"], fence["text"])
-            finished = _finish(
-                workspace, delivery_id, outcome["token"], outcome["part_index"], result
-            )
-            if finished["action"] == "stop":
-                return cast(Document, finished["record"])
-            outcome = _claim_next(workspace, delivery_id, outcome["token"], settings, runtime_bot)
+        with locks.session_lock(workspace):
+            outcome = _claim(workspace, delivery_id, body, settings, runtime_bot)
             if outcome["action"] == "stop":
                 return cast(Document, outcome["record"])
-        return cast(Document, outcome["record"])
+            if client is None:
+                return cast(Document, outcome["record"])
+            while outcome["action"] == "send":
+                fence = _fence(
+                    workspace,
+                    delivery_id,
+                    outcome["token"],
+                    outcome["part_index"],
+                    settings,
+                    runtime_bot,
+                )
+                if fence["action"] != "send":
+                    return cast(Document, fence["record"])
+                result = client.send_message(fence["destination"], fence["text"])
+                finished = _finish(
+                    workspace, delivery_id, outcome["token"], outcome["part_index"], result
+                )
+                if finished["action"] == "stop":
+                    return cast(Document, finished["record"])
+                outcome = _claim_next(
+                    workspace, delivery_id, outcome["token"], settings, runtime_bot
+                )
+                if outcome["action"] == "stop":
+                    return cast(Document, outcome["record"])
+            return cast(Document, outcome["record"])
     finally:
         if client is not None:
             client.close()
@@ -972,6 +983,16 @@ def attempt(workspace: UUID, delivery_id: UUID, body: Command) -> Document:
 def recover_stale(workspace: UUID = DEMO_SPACE) -> int:
     with database().begin() as conn:
         store = Store(conn, workspace)
+        due = conn.scalar(
+            text("""SELECT EXISTS (
+                        SELECT 1 FROM external_deliveries
+                        WHERE workspace_id=:space AND status='sending'
+                          AND lease_until <= clock_timestamp()
+                    )"""),
+            {"space": workspace},
+        )
+        if not due or not locks.try_lock(store):
+            return 0
         rows = (
             store.conn.execute(
                 text("""SELECT d.delivery_id FROM external_deliveries d
@@ -1002,6 +1023,7 @@ def recover_deliveries() -> None:
 def reconcile(store: Store, delivery_id: UUID, body: Reconcile) -> Document:
     probe = _row(store, delivery_id)
     approvals.lock_item(store, probe["run_id"], probe["node_id"])
+    locks.require_lock(store)
     operation = f"delivery-reconcile:{delivery_id}"
 
     def apply() -> Document:

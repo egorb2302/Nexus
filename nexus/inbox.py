@@ -166,6 +166,9 @@ def origin(store: Store, run: UUID, node: str, kind: str, index: int) -> Documen
 
 
 def remove(store: Store, run: UUID, node: str) -> None:
+    from . import locks
+
+    locks.require_lock(store)
     Sources(store).authorize_run(run)
     store.conn.execute(
         text("DELETE FROM local_inbox WHERE workspace_id=:space AND run_id=:run AND node_id=:node"),

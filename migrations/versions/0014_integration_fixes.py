@@ -28,30 +28,49 @@ def upgrade() -> None:
                 AND connection_generation > 0)
         )
     """)
-    op.execute("ALTER TABLE telegram_updates ADD COLUMN bot_id bigint")
     op.execute("""
-        UPDATE telegram_updates u SET bot_id = COALESCE((
-            SELECT c.bot_id FROM integration_connections c
-            WHERE c.workspace_id=u.workspace_id AND c.provider='telegram'
-              AND c.bot_id IS NOT NULL
-        ), 0)
+        CREATE TABLE telegram_updates_legacy (
+            workspace_id uuid NOT NULL,
+            legacy_bot_id bigint,
+            update_id bigint NOT NULL,
+            kind text NOT NULL,
+            status text NOT NULL,
+            command text,
+            created_at timestamptz NOT NULL,
+            archived_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        )
     """)
-    op.execute("ALTER TABLE telegram_updates ALTER COLUMN bot_id SET NOT NULL")
+    op.execute("""CREATE INDEX telegram_legacy_updates_workspace
+                  ON telegram_updates_legacy(workspace_id, created_at DESC, update_id DESC)""")
+    op.execute("""
+        CREATE TABLE telegram_poll_state_legacy (
+            workspace_id uuid NOT NULL,
+            legacy_bot_id bigint,
+            last_update_id bigint NOT NULL,
+            last_update_at timestamptz,
+            updated_at timestamptz NOT NULL,
+            archived_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        )
+    """)
+    op.execute("""
+        INSERT INTO telegram_updates_legacy
+            (workspace_id, legacy_bot_id, update_id, kind, status, command, created_at)
+        SELECT workspace_id, NULL, update_id, kind, status, command, created_at
+        FROM telegram_updates
+    """)
+    op.execute("DELETE FROM telegram_updates")
+    op.execute("""
+        INSERT INTO telegram_poll_state_legacy
+            (workspace_id, legacy_bot_id, last_update_id, last_update_at, updated_at)
+        SELECT workspace_id, NULL, last_update_id, updated_at, updated_at
+        FROM telegram_poll_state
+    """)
+    op.execute("DELETE FROM telegram_poll_state")
+    op.execute("ALTER TABLE telegram_updates ADD COLUMN bot_id bigint NOT NULL")
     op.execute("ALTER TABLE telegram_updates DROP CONSTRAINT telegram_updates_pkey")
     op.execute("ALTER TABLE telegram_updates ADD PRIMARY KEY (workspace_id, bot_id, update_id)")
-    op.execute("ALTER TABLE telegram_poll_state ADD COLUMN bot_id bigint")
-    op.execute("ALTER TABLE telegram_poll_state ADD COLUMN last_update_at timestamptz")
-    op.execute("""
-        UPDATE telegram_poll_state p
-        SET bot_id = COALESCE((
-                SELECT c.bot_id FROM integration_connections c
-                WHERE c.workspace_id=p.workspace_id AND c.provider='telegram'
-                  AND c.bot_id IS NOT NULL
-            ), 0),
-            last_update_at = p.updated_at
-    """)
-    op.execute("ALTER TABLE telegram_poll_state ALTER COLUMN bot_id SET NOT NULL")
-    op.execute("ALTER TABLE telegram_poll_state ALTER COLUMN last_update_at SET NOT NULL")
+    op.execute("ALTER TABLE telegram_poll_state ADD COLUMN bot_id bigint NOT NULL")
+    op.execute("ALTER TABLE telegram_poll_state ADD COLUMN last_update_at timestamptz NOT NULL")
     op.execute("ALTER TABLE telegram_poll_state DROP CONSTRAINT telegram_poll_state_pkey")
     op.execute("ALTER TABLE telegram_poll_state ADD PRIMARY KEY (workspace_id, bot_id)")
     op.execute("ALTER TABLE external_delivery_parts ADD COLUMN uncertainty_id uuid")
@@ -71,6 +90,8 @@ def downgrade() -> None:
         DO $$ BEGIN
             IF EXISTS (SELECT FROM telegram_updates)
                OR EXISTS (SELECT FROM telegram_poll_state)
+               OR EXISTS (SELECT FROM telegram_updates_legacy)
+               OR EXISTS (SELECT FROM telegram_poll_state_legacy)
                OR EXISTS (SELECT FROM external_delivery_parts
                           WHERE uncertainty_id IS NOT NULL) THEN
                 RAISE EXCEPTION 'Cannot downgrade Telegram bot-partitioned state';
@@ -89,6 +110,8 @@ def downgrade() -> None:
     op.execute("ALTER TABLE telegram_updates DROP CONSTRAINT telegram_updates_pkey")
     op.execute("ALTER TABLE telegram_updates ADD PRIMARY KEY (workspace_id, update_id)")
     op.execute("ALTER TABLE telegram_updates DROP COLUMN bot_id")
+    op.execute("DROP TABLE telegram_poll_state_legacy")
+    op.execute("DROP TABLE telegram_updates_legacy")
     op.execute("ALTER TABLE approvals DROP CONSTRAINT approvals_channel_check")
     op.execute("""
         ALTER TABLE approvals ADD CONSTRAINT approvals_channel_check CHECK (
