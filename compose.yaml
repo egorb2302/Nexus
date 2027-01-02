@@ -32,6 +32,8 @@ services:
     ports:
       - "127.0.0.1:3730:3730"
     read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

@@ -1,14 +1,18 @@
 import asyncio
 import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 from threading import Event, Thread
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import DBAPIError
 
 from nexus import deliveries, telegram
@@ -887,6 +891,174 @@ def test_post_fence_dispatch_blocks_expired_lease_recovery_reconcile_and_new_key
     assert isinstance(result, dict) and result["status"] == "delivered"
     assert len(fake.sends) == 1
     assert fake.sends[0][1] == "Still in flight"
+
+
+def test_lost_database_session_with_live_worker_preserves_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install(monkeypatch, fake=FakeClient(me=MeResult(True, 111, "bot_a")))
+    verify_enable()
+    approved = approve(telegram_proposal(inbox(), "Lost DB session"))
+    delivery = create_delivery(approved)
+    held: list[object] = []
+
+    def track(
+        conn: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        if "pg_try_advisory_lock(" in statement:
+            held.append(conn)
+
+    event.listen(database(), "after_cursor_execute", track)
+    entered, gate, _ = _fence_pause(monkeypatch)
+    worker_result: dict[str, object] = {}
+
+    def worker() -> None:
+        try:
+            worker_result["value"] = deliveries.attempt(
+                DEMO_SPACE,
+                UUID(delivery["id"]),
+                Command(idempotency_key="lost-session-worker"),
+            )
+        except BaseException as error:
+            worker_result["error"] = error
+
+    thread = Thread(target=worker, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(10)
+        assert len(held) == 1
+        held_conn = cast(Any, held[0])
+        held_conn.invalidate()
+        with database().begin() as conn:
+            conn.execute(
+                text("""UPDATE external_deliveries
+                        SET lease_until=clock_timestamp()-interval '61 seconds'
+                        WHERE delivery_id=:id"""),
+                {"id": UUID(delivery["id"])},
+            )
+        assert deliveries.recover_stale(DEMO_SPACE) == 0
+        rec = request(
+            f"deliveries/{delivery['id']}/reconcile",
+            {
+                "idempotency_key": "lost-session-reconcile",
+                "outcome": "not_delivered",
+                "part_index": 1,
+                "uncertainty_id": str(uuid4()),
+            },
+            409,
+        )
+        assert rec.json()["code"] == "delivery_in_progress"
+        new_attempt = request(
+            f"deliveries/{delivery['id']}/attempt",
+            {"idempotency_key": "lost-session-new"},
+            409,
+        )
+        assert new_attempt.json()["code"] == "delivery_in_progress"
+        revoke = request(
+            "integrations/telegram/revoke",
+            {"idempotency_key": "lost-session-revoke"},
+            409,
+        )
+        assert revoke.json()["code"] == "delivery_in_progress"
+        assert request(f"deliveries/{delivery['id']}").json()["status"] == "sending"
+        assert fake.sends == []
+    finally:
+        gate.set()
+        thread.join(10)
+        event.remove(database(), "after_cursor_execute", track)
+    assert not thread.is_alive()
+    if "error" in worker_result:
+        raise worker_result["error"]  # type: ignore[misc]
+    result = worker_result["value"]
+    assert isinstance(result, dict) and result["status"] == "delivered"
+    assert len(fake.sends) == 1
+    current = request(f"deliveries/{delivery['id']}").json()
+    assert current["status"] == "delivered"
+    assert current["parts"][0]["provider_message_id"] == 5001
+    assert attempt(delivery, key="lost-session-after")["status"] == "delivered"
+    assert len(fake.sends) == 1
+
+
+def test_actual_process_death_releases_interprocess_dispatch_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = install(monkeypatch, fake=FakeClient(me=MeResult(True, 111, "bot_a")))
+    verify_enable()
+    approved = approve(telegram_proposal(inbox(), "Process death"))
+    delivery = create_delivery(approved)
+    token = uuid4()
+    with database().begin() as conn:
+        conn.execute(
+            text("""UPDATE external_deliveries
+                    SET status='sending', attempts=1, attempt_token=:token,
+                        attempt_started_at=clock_timestamp(),
+                        lease_until=clock_timestamp()-interval '61 seconds'
+                    WHERE delivery_id=:id"""),
+            {"id": UUID(delivery["id"]), "token": token},
+        )
+        conn.execute(
+            text("""UPDATE external_delivery_parts
+                    SET status='sending', attempts=1
+                    WHERE delivery_id=:id"""),
+            {"id": UUID(delivery["id"])},
+        )
+    code = (
+        "import time\n"
+        "from nexus.database import DEMO_SPACE\n"
+        "from nexus import locks\n"
+        "with locks.session_lock(DEMO_SPACE):\n"
+        "    print('LOCKED', flush=True)\n"
+        "    time.sleep(120)\n"
+    )
+    env = os.environ.copy()
+    env.pop("TELEGRAM_BOT_TOKEN", None)
+    process = subprocess.Popen(
+        [sys.executable, "-c", code],
+        cwd=Path.cwd(),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        line = process.stdout.readline()
+        if line.strip() != "LOCKED":
+            error = process.stderr.read() if process.stderr else ""
+            raise AssertionError(f"Helper process did not lock: {line!r} {error}")
+        assert deliveries.recover_stale(DEMO_SPACE) == 0
+        process.kill()
+        process.wait(timeout=10)
+        recovered = 0
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            recovered = deliveries.recover_stale(DEMO_SPACE)
+            if recovered:
+                break
+            time.sleep(0.05)
+        assert recovered == 1
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+    unknown = request(f"deliveries/{delivery['id']}").json()
+    assert unknown["status"] == "unknown"
+    assert unknown["parts"][0]["uncertainty_id"]
+    ready = _run_reconcile(
+        delivery,
+        outcome="not_delivered",
+        uncertainty_id=unknown["parts"][0]["uncertainty_id"],
+        key="process-death-reconcile",
+    ).json()
+    assert ready["status"] == "ready"
+    delivered = attempt(delivery, key="process-death-send")
+    assert delivered["status"] == "delivered"
+    assert len(fake.sends) == 1
 
 
 def test_worker_loss_releases_dispatch_ownership_for_recovery(

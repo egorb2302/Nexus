@@ -1,6 +1,15 @@
 # N16 local verification
 
-Baseline `c6f2451`. First N16 commit `f6c990a` received independent Codex review with nine findings; first correction `6d86467`/`d95177c` fixed them and received a second independent review with three remaining findings (dispatch race/synchronization, identity failure preserving active send, legacy cursor attribution). This second correction pass fixes all three with additional permanent regression tests; another independent re-review has not run yet.
+Baseline `c6f2451`. First N16 commit `f6c990a` received independent Codex review with nine findings; first correction `6d86467`/`d95177c` fixed them and received a second independent review with three remaining findings; second correction `74370ef`/`faa6033` fixed them and received a third independent review with one remaining P1: a live worker can lose its PostgreSQL advisory-lock session, outlive its lease after 61 seconds, and send after recovery/reconcile/retry replaced the delivery.
+
+## Third correction pass — dispatch ownership across DB session loss
+
+- `nexus/locks.py` now combines a single-host OS file lock (`NEXUS_DISPATCH_LOCK_DIR`, default `<temp>/nexus-dispatch-locks`; msvcrt on Windows, fcntl on POSIX) with the PostgreSQL advisory lock. A live worker keeps the OS file lock if its DB lock connection is invalidated/lost; recovery, reconcile, revoke and new attempts see in-flight (`recover_stale` returns 0; APIs return `409 delivery_in_progress`) and cannot dispatch a replacement. Actual worker process death releases the OS file lock so lease-expiry recovery works normally. No DB transaction is held across HTTP. Compose API mounts `/tmp` tmpfs for the lock dir.
+- Deployment limit: supported single-host/shared lock directory only; multi-host coordination not provided/verified. Handoff corrected to remove the unconditional stale-worker guarantee.
+- Two deterministic regression tests added (21 review tests total):
+  - `test_lost_database_session_with_live_worker_preserves_dispatch` — pauses after real fence returns send, captures and invalidates worker's PostgreSQL advisory lock connection while worker lives (OS lock remains), expires lease 61s in DB, assert recovery 0, reconcile/new attempt/revoke `409 delivery_in_progress`, release worker, exactly one fake send, delivered receipt message 5001 persists, post-delivery attempt no duplicate.
+  - `test_actual_process_death_releases_interprocess_dispatch_lock` — child process holds shared OS+DB lock; parent expired sending delivery sees recovery 0 while child alive; kills child; bounded retry sees recovery 1 → unknown → reconcile not_delivered → fresh attempt delivers once.
+- Prior 19 review regressions preserved (post-fence conflicts, expired lease skip, worker loss, invalid credentials active-send delivered/unknown, 0013/0014 legacy cursor migrations, source locks, receipts/uncertainty).
 
 ## Second correction pass — red then green regression evidence
 
@@ -13,8 +22,8 @@ New tests in `integration/test_telegram_review.py` (7 added, 19 total) reproduce
 
 ## Architecture and boundaries (second correction additions)
 
-- `nexus/locks.py`: workspace-scoped PostgreSQL advisory lock key (`nexus:telegram-dispatch:<workspace>`). Attempts use session try-lock held across final authorization/claim, fence, transport call, outcome commit and continuation; competing lifecycle/approval/source/inbox/reconcile/recovery operations use transaction try-lock and fail closed `409 delivery_in_progress` or skip recovery while active. `try_lock` also treats unexpired `sending` lease as in-flight even if a session lock connection is lost. No DB transaction is held across HTTP; work transactions remain short.
-- Durable ownership remains the delivery row `status='sending'`, `attempt_token`, `lease_until`, per-part statuses and uncertainty tokens. Worker loss/connection loss releases session lock; due recovery acquires try-lock, marks in-flight part unknown or pre-send ready; stale worker token checks prevent overwrite/send.
+- `nexus/locks.py`: workspace-scoped single-host OS file lock (`NEXUS_DISPATCH_LOCK_DIR`, default `<temp>/nexus-dispatch-locks`; msvcrt Windows/fcntl POSIX) plus PostgreSQL advisory lock (`nexus:telegram-dispatch:<workspace>`). Attempts hold both across final authorization/claim, fence, transport call, outcome commit and continuation; competing lifecycle/approval/source/inbox/reconcile/recovery operations use nonblocking try-locks and fail closed `409 delivery_in_progress` or skip recovery while active. PostgreSQL session loss while the live worker process remains does not release the OS file lock; actual process death releases both file and PG session locks. `try_lock` also treats unexpired `sending` lease as in-flight. No DB transaction is held across HTTP; work transactions remain short.
+- Durable ownership remains delivery row `status='sending'`, `attempt_token`, `lease_until`, per-part statuses and uncertainty tokens. Single-host deployment limit: all dispatch/recovery must share the lock directory/filesystem namespace; multi-host coordination is unsupported/unverified. Lease-expiry recovery acquires the OS+DB locks only when no live sender process holds them, marks in-flight part unknown or pre-send ready; stale worker token checks remain.
 - Invalid credentials in a competing attempt calls fail-closed connection transition without touching active `sending` rows/tokens; queued ready/retryable cancel, approvals expire, destination clears, verified flag clears; active worker receipt persists; connection error writes only when connection still enabled so fail-closed reason remains.
 - Migration 0014 now creates `telegram_updates_legacy` and `telegram_poll_state_legacy`, moves unverifiable 0013 history there with `legacy_bot_id NULL`, clears live tables before adding bot-partitioned PKs. Forward migration 0015 archives/clears existing live 0014 update/cursor state (with recorded bot id) for already-upgraded DBs; API update history lists live `source='live'` and archive `source='legacy'`. Schema version `0015`.
 
@@ -63,12 +72,12 @@ After fixes all 12 new regression tests pass (the restart-same-bot test was gree
 - `uv run --locked python -m ruff check nexus migrations tests integration scripts`: passed.
 - `uv run --locked python -m mypy nexus tests scripts migrations integration`: passed on 95 files.
 - `uv run --locked python -m pytest`: 167 Python unit tests passed.
-- `uv run --locked python -m pytest integration`: 151 PostgreSQL integration tests passed (17 original N16 + 19 review regression tests including 7 new second-correction tests; 115 existing baseline preserved).
+- `uv run --locked python -m pytest integration`: 153 PostgreSQL integration tests passed (17 original N16 + 21 review regression tests incl 2 new third-correction tests; 115 existing baseline preserved).
 - `npm --prefix web run build`: TypeScript + Vite production build passed (existing third-party directive/bundle-size warnings only).
 - `npm --prefix web test`: 17 web unit tests passed.
 - `uv run --locked python scripts/check_editor.py`: clean API image build passed; 15 Playwright/Edge cases passed including 4 Telegram UI scenarios (unchanged this pass).
 - `uv run --locked python scripts/check.py`: passed (Ruff, mypy on 95 files, 167 Python unit tests).
-- `uv run --locked python scripts/check.py --compose`: passed (Ruff, mypy on 95 files, 167 unit tests, 151 PostgreSQL integration tests, clean API and demo Docker image builds, both Compose config checks, matching local/Compose JSON at two dates, restart/sources/daily/schedule/knowledge/agent demos; disposable stacks removed; live delivery/polling disabled, fake tests only).
+- `uv run --locked python scripts/check.py --compose`: passed (Ruff, mypy on 95 files, 167 unit tests, 153 PostgreSQL integration tests, clean API and demo Docker image builds, both Compose config checks, matching local/Compose JSON at two dates, restart/sources/daily/schedule/knowledge/agent demos; disposable stacks removed; live delivery/polling disabled, fake tests only).
 - Migration compatibility: isolated temporary DBs tested 0013 -> 0015 archive/clear behavior and 0014 -> 0015 cleanup for already-upgraded DBs; empty downgrade conftest path verified within integration suite; no personal volumes touched.
 
 ## Historical live verification (pre-correction `f6c990a`, preserved distinction)
