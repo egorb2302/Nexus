@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import re
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
@@ -16,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 
-from . import agents, approvals, career, knowledge, templates
+from . import agents, approvals, career, deliveries, knowledge, telegram, templates
 from . import inbox as local_inbox
 from .budget import calls, profiles, totals
 from .contracts import MAX_NODES, Contract, Graph, Identifier
@@ -83,6 +84,7 @@ async def recover_previews(interval: float = 10) -> None:
         try:
             await asyncio.to_thread(resume_previews)
             await asyncio.to_thread(recover_agents)
+            await asyncio.to_thread(deliveries.recover_deliveries)
         except OperationalError, StorageError, PoolTimeout:
             pass
         await asyncio.sleep(interval)
@@ -91,11 +93,21 @@ async def recover_previews(interval: float = 10) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     recovery = asyncio.create_task(recover_previews())
+    settings = telegram.config()
+    polling = (
+        asyncio.create_task(telegram.polling_forever())
+        if settings.polling_enabled and settings.token_valid
+        else None
+    )
     try:
         yield
     finally:
         recovery.cancel()
-        await asyncio.gather(recovery, return_exceptions=True)
+        tasks = [recovery]
+        if polling is not None:
+            polling.cancel()
+            tasks.append(polling)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(
@@ -178,6 +190,10 @@ async def body_error(request: Request, error: RequestValidationError) -> JSONRes
         "template",
         "bindings",
         "slots",
+        "provider",
+        "destination",
+        "outcome",
+        "provider_message_id",
     }
     path = ".".join(str(key) for key in loc if isinstance(key, int) or key in allowed)
     data = error.body
@@ -707,6 +723,80 @@ def remove_brief(run_id: UUID, node_id: Identifier, store: Storage) -> None:
     local_inbox.remove(store, run_id, node_id)
 
 
+@router.get("/integrations/telegram/status")
+def telegram_status(store: Storage) -> Document:
+    return telegram.state(store)
+
+
+@router.post("/integrations/telegram/verify")
+def telegram_verify(body: Command, request: Request) -> Document:
+    require_local(request)
+    return telegram.verify(DEMO_SPACE, body)
+
+
+@router.post("/integrations/telegram/enable")
+def telegram_enable(body: Command, store: Storage) -> Document:
+    return telegram.enable(store, body)
+
+
+@router.post("/integrations/telegram/disable")
+def telegram_disable(body: Command, store: Storage) -> Document:
+    return telegram.disable(store, body)
+
+
+@router.post("/integrations/telegram/revoke")
+def telegram_revoke(body: Command, store: Storage) -> Document:
+    return telegram.revoke(store, body)
+
+
+@router.get("/integrations/telegram/updates")
+def telegram_update_history(
+    store: Storage,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> list[Document]:
+    return telegram.updates(store, limit, offset)
+
+
+@router.get(
+    "/inbox/{run_id}/{node_id}/deliveries",
+    response_model=list[deliveries.DeliveryRecord],
+)
+def inbox_deliveries(
+    run_id: UUID,
+    node_id: Identifier,
+    store: Storage,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> list[Document]:
+    return deliveries.list_for_inbox(store, run_id, node_id, limit, offset)
+
+
+@router.get("/deliveries/{delivery_id}", response_model=deliveries.DeliveryRecord)
+def read_delivery(delivery_id: UUID, store: Storage) -> Document:
+    return deliveries.get(store, delivery_id)
+
+
+@router.post(
+    "/approvals/{approval_id}/deliveries",
+    status_code=201,
+    response_model=deliveries.DeliveryRecord,
+)
+def create_delivery(approval_id: UUID, body: Command, store: Storage) -> Document:
+    return deliveries.create(store, approval_id, body)
+
+
+@router.post("/deliveries/{delivery_id}/attempt", response_model=deliveries.DeliveryRecord)
+def attempt_delivery(delivery_id: UUID, body: Command, request: Request) -> Document:
+    require_local(request)
+    return deliveries.attempt(DEMO_SPACE, delivery_id, body)
+
+
+@router.post("/deliveries/{delivery_id}/reconcile", response_model=deliveries.DeliveryRecord)
+def reconcile_delivery(delivery_id: UUID, body: deliveries.Reconcile, store: Storage) -> Document:
+    return deliveries.reconcile(store, delivery_id, body)
+
+
 @router.post("/collections", status_code=201)
 def create_collection(body: knowledge.CreateCollection, store: Storage) -> Document:
     return knowledge.Knowledge(store).create(body)
@@ -786,6 +876,38 @@ def resume_agent(agent_id: UUID, body: Command, store: Storage, tasks: Backgroun
     receipt = agents.accept(store, agent_id, body)
     tasks.add_task(agents.resume, store.workspace, agent_id, body)
     return receipt
+
+
+@app.post("/api/v1/integrations/telegram/webhook")
+async def telegram_webhook(request: Request) -> JSONResponse:
+    settings = telegram.config()
+    if not settings.secret_valid or settings.webhook_secret is None:
+        return JSONResponse({"ok": False, "error": "webhook_not_configured"}, status_code=503)
+    supplied = request.headers.get("x-telegram-bot-api-secret-token")
+    if supplied is None or not hmac.compare_digest(supplied, settings.webhook_secret):
+        return JSONResponse({"ok": False, "error": "invalid_secret"}, status_code=401)
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            size = int(declared)
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "invalid_length"}, status_code=400)
+        if size > telegram.MAX_WEBHOOK_BYTES:
+            return JSONResponse({"ok": False, "error": "payload_too_large"}, status_code=413)
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > telegram.MAX_WEBHOOK_BYTES:
+            return JSONResponse({"ok": False, "error": "payload_too_large"}, status_code=413)
+    try:
+        raw = telegram.parse_webhook(bytes(body))
+        with database().begin() as connection:
+            result = telegram.process_update(Store(connection), raw, settings)
+    except telegram.InvalidUpdate:
+        return JSONResponse({"ok": False, "error": "invalid_update"}, status_code=400)
+    except OperationalError:
+        return JSONResponse({"ok": False, "error": "storage_unavailable"}, status_code=503)
+    return JSONResponse({"ok": True, "duplicate": result["duplicate"]})
 
 
 app.include_router(router)

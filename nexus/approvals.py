@@ -18,11 +18,17 @@ class Proposal(Command):
         min_length=1, max_length=16000, pattern=r"^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+$"
     )
     previous_id: UUID | None = Field(default=None, strict=False)
+    provider: Literal["telegram"] | None = None
+    destination: str | None = Field(default=None, pattern=r"^-?[0-9]{1,20}$")
 
     @model_validator(mode="after")
     def check_content(self) -> Proposal:
         if self.recipient != self.recipient.strip() or not self.text.strip():
             raise ValueError("Invalid recipient or text")
+        if (self.provider is None) != (self.destination is None):
+            raise ValueError("Provider and destination must be supplied together")
+        if self.provider == "telegram" and self.recipient != f"telegram:{self.destination}":
+            raise ValueError("Telegram recipient must match the authorized destination")
         return self
 
 
@@ -53,6 +59,8 @@ class Approval(BaseModel):
     decided_at: datetime | None
     simulated_at: datetime | None
     changed_fields: list[Literal["recipient", "text"]]
+    provider: Literal["telegram"] | None = None
+    destination: str | None = None
 
 
 def stale() -> StorageError:
@@ -85,29 +93,67 @@ def _lock(store: Store, run: UUID, node: str) -> Document:
         text("""UPDATE approvals SET status='expired'
                 WHERE workspace_id=:space AND run_id=:run AND node_id=:node
                 AND status IN ('pending','approved')
-                AND (expires_at <= clock_timestamp() OR grant_id <> :grant)"""),
+                AND (expires_at <= clock_timestamp() OR grant_id <> :grant
+                     OR (provider IS NOT NULL AND NOT EXISTS (
+                         SELECT FROM integration_connections c
+                         WHERE c.workspace_id=approvals.workspace_id
+                           AND c.provider=approvals.provider
+                           AND c.status='enabled'
+                           AND c.generation=approvals.connection_generation
+                           AND c.destination_chat_id=approvals.destination
+                     )))"""),
         {**params, "grant": grant},
     )
     return {**params, **pin, "grant": grant}
 
 
-def _hash(pin: Document, approval: UUID, recipient: str, message: str) -> str:
-    return digest(
-        {
-            **{key: str(value) for key, value in pin.items()},
-            "actor": "owner",
-            "action": "simulate",
-            "approval": str(approval),
-            "recipient": recipient,
-            "text": message,
-        }
-    )
+def lock_item(store: Store, run: UUID, node: str) -> Document:
+    return _lock(store, run, node)
+
+
+def _hash(
+    pin: Document,
+    approval: UUID,
+    recipient: str,
+    message: str,
+    provider: str | None = None,
+    destination: str | None = None,
+    generation: int | None = None,
+) -> str:
+    data: Document = {
+        **{key: str(value) for key, value in pin.items()},
+        "actor": "owner",
+        "action": "deliver" if provider is not None else "simulate",
+        "approval": str(approval),
+        "recipient": recipient,
+        "text": message,
+    }
+    if provider is not None:
+        data.update(
+            provider=provider,
+            destination=destination,
+            connection_generation=generation,
+        )
+    return digest(data)
+
+
+def payload_hash(
+    pin: Document,
+    approval: UUID,
+    recipient: str,
+    message: str,
+    provider: str | None = None,
+    destination: str | None = None,
+    generation: int | None = None,
+) -> str:
+    return _hash(pin, approval, recipient, message, provider, destination, generation)
 
 
 _RECORD = """
     SELECT a.id, a.run_id, a.node_id, a.version_id, a.revision, a.previous_id,
            a.recipient, a.message AS text, a.status, 'owner' AS initiator,
            a.payload_hash, a.created_at, a.expires_at, a.decided_at, a.simulated_at,
+           a.provider, a.destination, a.connection_generation,
            array_remove(ARRAY[
               CASE WHEN p.recipient IS DISTINCT FROM a.recipient THEN 'recipient' END,
               CASE WHEN p.message IS DISTINCT FROM a.message THEN 'text' END
@@ -130,11 +176,38 @@ def create(store: Store, run: UUID, node: str, body: Proposal) -> Document:
     def insert() -> Document:
         graph = store.version(pin["version"])["graph"]
         reports = {n["id"] for n in graph["nodes"] if n["type"] == "standup"}
-        if any(
-            edge["to"] == f"{node}.item" and edge["from"].split(".")[0] in reports
-            for edge in graph["edges"]
-        ) and not re.fullmatch(r"[\w.+-]+(?:@[\w.-]+)?", body.recipient):
+        if (
+            body.provider is None
+            and any(
+                edge["to"] == f"{node}.item" and edge["from"].split(".")[0] in reports
+                for edge in graph["edges"]
+            )
+            and not re.fullmatch(r"[\w.+-]+(?:@[\w.-]+)?", body.recipient)
+        ):
             raise StorageError(422, "single_team", "Use one team alias or address")
+        generation = None
+        if body.provider == "telegram":
+            connection = (
+                store.conn.execute(
+                    text("""SELECT status, generation, destination_chat_id
+                            FROM integration_connections
+                            WHERE workspace_id=:space AND provider='telegram' FOR SHARE"""),
+                    pin,
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                connection is None
+                or connection["status"] != "enabled"
+                or connection["destination_chat_id"] != body.destination
+            ):
+                raise StorageError(
+                    409,
+                    "connection_unavailable",
+                    "Telegram connection is not enabled for this destination",
+                )
+            generation = int(connection["generation"])
         latest = (
             store.conn.execute(
                 text("""SELECT id, revision, status FROM approvals
@@ -159,16 +232,29 @@ def create(store: Store, run: UUID, node: str, body: Proposal) -> Document:
         approval = uuid4()
         return store.one(
             """INSERT INTO approvals(workspace_id,id,run_id,node_id,version_id,grant_id,
-                                     revision,previous_id,recipient,message,payload_hash)
+                                     revision,previous_id,recipient,message,payload_hash,
+                                     provider,destination,connection_generation)
                VALUES (:space,:id,:run,:node,:version,:grant,:revision,:previous,
-                       :recipient,:message,:digest) RETURNING id""",
+                       :recipient,:message,:digest,:provider,:destination,:generation)
+               RETURNING id""",
             **pin,
             id=approval,
             previous=body.previous_id,
             revision=latest["revision"] + 1 if latest else 1,
             recipient=body.recipient,
             message=body.text,
-            digest=_hash(pin, approval, body.recipient, body.text),
+            digest=_hash(
+                pin,
+                approval,
+                body.recipient,
+                body.text,
+                body.provider,
+                body.destination,
+                generation,
+            ),
+            provider=body.provider,
+            destination=body.destination,
+            generation=generation,
         )
 
     receipt = store.once(f"proposal:{run}:{node}", body, insert)
@@ -186,8 +272,16 @@ def _transition(store: Store, approval: UUID, body: Confirmation, target: str) -
     operation = "simulate" if simulated else "decision"
 
     def apply() -> Document:
+        if simulated and row["provider"] is not None:
+            raise StorageError(409, "live_channel", "Use live Telegram delivery for this approval")
         if body.payload_hash != row["payload_hash"] or body.payload_hash != _hash(
-            pin, approval, row["recipient"], row["text"]
+            pin,
+            approval,
+            row["recipient"],
+            row["text"],
+            row["provider"],
+            row["destination"],
+            row["connection_generation"],
         ):
             raise stale()
         if simulated:

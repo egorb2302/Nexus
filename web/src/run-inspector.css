@@ -198,6 +198,20 @@ div.run-message { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 
 .proposal-values pre { margin-top: 2px; font-size: 13px; }
 .proposal-values mark { color: inherit; background: #dfedab; }
 .proposal-values [data-side="before"] mark { background: #f0d7c6; }
+.telegram-panel, .delivery-history { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.telegram-heading, .delivery-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.telegram-heading h5, .delivery-history > h5 { margin: 0; font-size: 14px; }
+.telegram-status { background: #e8ebdc; font-weight: 600; padding: 5px 8px; border-radius: 3px; }
+.telegram-status[data-status="enabled"], .telegram-status[data-status="delivered"] { background: #dfedab; }
+.telegram-status[data-status="revoked"], .telegram-status[data-status="disabled"],
+.telegram-status[data-status="unverified"] { background: #f0d7c6; }
+.delivery-history { display: grid; gap: 10px; }
+.delivery-record { padding: 10px; border: 1px solid var(--rule); border-radius: 4px; background: #fcf8ee; }
+.delivery-record .run-definitions { margin-top: 6px; }
+.delivery-parts { margin: 8px 0 0; padding-left: 20px; font-size: 13px; }
+.delivery-parts li + li { margin-top: 4px; }
+.delivery-record .approval-actions { margin-top: 8px; }
+.telegram-panel .approval-actions { margin-top: 8px; }
 
 @media (max-width: 660px) {
   .title-actions { gap: 4px; }

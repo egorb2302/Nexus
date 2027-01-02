@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react"
 import { Inbox, RefreshCw } from "lucide-react"
 import { api, RequestFailure } from "./api"
 import { changeRange, initialPayload, showWhitespace } from "./approval-records"
-import type { Approval, ApprovalDecision, ApprovalPayload, InboxBrief } from "./contracts"
+import type {
+  Approval, ApprovalDecision, ApprovalPayload, Delivery, InboxBrief, ProposalPayload, TelegramStatus,
+} from "./contracts"
 import { titleFor } from "./icons"
 import { asProblem } from "./session"
 
@@ -57,13 +59,93 @@ function ProposalDiff({ before, after, beforeLabel, afterLabel }: {
   </section>
 }
 
-type ReviewData = { brief: InboxBrief; approvals: Approval[] }
+type ReviewData = { brief: InboxBrief; approvals: Approval[]; telegram?: TelegramStatus; deliveries: Delivery[] }
+type DraftProposal = ApprovalPayload & { channel: "simulate" | "telegram" }
+
+function TelegramPanel({ telegram, busy, act }: {
+  telegram?: TelegramStatus
+  busy: boolean
+  act: (scope: string, send: (key: string) => Promise<unknown>) => void
+}) {
+  if (!telegram) return null
+  const status = telegram.status
+  return <section className="telegram-panel" aria-label="Telegram connection">
+    <div className="telegram-heading">
+      <h5>Telegram</h5>
+      <span className="telegram-status" data-status={status}>{titleFor(status)}</span>
+    </div>
+    <dl className="run-definitions">
+      <div><dt>Configured</dt><dd>{telegram.configured ? "Yes, bot credentials present on the server" : "No bot credentials on the server"}</dd></div>
+      {telegram.bot && <div><dt>Bot</dt><dd>@{telegram.bot.username}</dd></div>}
+      <div><dt>Destination</dt><dd>{telegram.destination ? `${telegram.destination.label} · ${telegram.destination.chat_id}` : "No authorized destination bound"}</dd></div>
+      <div><dt>Server switch</dt><dd>Live delivery {telegram.live_delivery_enabled ? "enabled" : "disabled"} · local simulation remains available</dd></div>
+      <div><dt>Incoming</dt><dd>Local polling {telegram.polling_enabled ? "enabled" : "disabled"} · webhook secret {telegram.webhook_secret_configured ? "configured" : "missing"}</dd></div>
+      {telegram.webhook_present && <div><dt>Webhook</dt><dd>A Telegram webhook is already configured on this bot</dd></div>}
+      {telegram.last_error_code && <div><dt>Last error</dt><dd>{titleFor(telegram.last_error_code)}</dd></div>}
+    </dl>
+    <p className="approval-note">Simulation never contacts Telegram. Live delivery needs an enabled connection, an explicit chat allowlist and a fresh approval bound to that destination.</p>
+    <div className="approval-actions">
+      {telegram.configured && <button type="button" disabled={busy} onClick={() => act("telegram.verify", key => api.verifyTelegram(key))}>Verify bot</button>}
+      {telegram.configured && status === "disabled" && telegram.live_delivery_enabled && telegram.allowlist_configured && telegram.bot &&
+        <button type="button" className="accent" disabled={busy} onClick={() => act("telegram.enable", key => api.enableTelegram(key))}>Enable live delivery</button>}
+      {status === "enabled" && <button type="button" disabled={busy} onClick={() => act("telegram.disable", key => api.disableTelegram(key))}>Disable Telegram</button>}
+      {status !== "revoked" && telegram.bot && <button type="button" disabled={busy} onClick={() => act("telegram.revoke", key => api.revokeTelegram(key))}>Revoke Telegram</button>}
+    </div>
+  </section>
+}
+
+function DeliveryHistory({ deliveries, busy, act }: {
+  deliveries: Delivery[]
+  busy: boolean
+  act: (scope: string, values: object, send: (key: string) => Promise<unknown>) => void
+}) {
+  if (!deliveries.length) return null
+  return <section className="delivery-history" aria-label="Telegram delivery history">
+    <h5>Telegram delivery history</h5>
+    {deliveries.map(delivery => <article className="delivery-record" key={delivery.id}>
+      <div className="delivery-head">
+        <strong>{titleFor(delivery.status)}</strong>
+        <span className="approval-note">Live Telegram · chat {delivery.destination_chat_id}</span>
+      </div>
+      <dl className="run-definitions">
+        <div><dt>Approval</dt><dd>Revision {delivery.approval_revision} · attempts {delivery.attempts}</dd></div>
+        <div><dt>Created</dt><dd><time dateTime={delivery.created_at}>{formatDate(delivery.created_at)}</time></dd></div>
+        {delivery.completed_at && <div><dt>Completed</dt><dd><time dateTime={delivery.completed_at}>{formatDate(delivery.completed_at)}</time></dd></div>}
+        {delivery.next_attempt_at && <div><dt>Retry after</dt><dd><time dateTime={delivery.next_attempt_at}>{formatDate(delivery.next_attempt_at)}</time></dd></div>}
+        {delivery.error_code && <div><dt>Reason</dt><dd>{titleFor(delivery.error_code)}{delivery.http_status ? ` · HTTP ${delivery.http_status}` : ""}</dd></div>}
+        {delivery.retry_after != null && <div><dt>Retry-After</dt><dd>{delivery.retry_after} seconds</dd></div>}
+        {delivery.reconciled_at && <div><dt>Reconciled</dt><dd><time dateTime={delivery.reconciled_at}>{formatDate(delivery.reconciled_at)}</time></dd></div>}
+      </dl>
+      <ol className="delivery-parts" aria-label="Telegram message parts">
+        {delivery.parts.map(part => <li key={part.part_index}>
+          <strong>Part {part.part_index}</strong> · {titleFor(part.status)} · attempts {part.attempts}
+          {part.provider_message_id != null && <> · Telegram message {part.provider_message_id}</>}
+          {part.sent_at && <> · <time dateTime={part.sent_at}>{formatDate(part.sent_at)}</time></>}
+          {part.error_code && <> · {titleFor(part.error_code)}{part.http_status ? ` (HTTP ${part.http_status})` : ""}</>}
+        </li>)}
+      </ol>
+      {delivery.status === "unknown" && <>
+        <p className="approval-note">The send may have reached Telegram, but Nexus did not receive a confirmed result. Check the chat, then reconcile. Automatic resend is blocked.</p>
+        <div className="approval-actions">
+          <button type="button" className="accent" disabled={busy} onClick={() => act("reconcile." + delivery.id + ".delivered", { outcome: "delivered" },
+            key => api.reconcileDelivery(delivery, "delivered", key))}>Mark delivered</button>
+          <button type="button" disabled={busy} onClick={() => act("reconcile." + delivery.id + ".not_delivered", { outcome: "not_delivered" },
+            key => api.reconcileDelivery(delivery, "not_delivered", key))}>Confirm not delivered</button>
+        </div>
+      </>}
+      {(delivery.status === "ready" || delivery.status === "retryable") && <div className="approval-actions">
+        <button type="button" className="accent" disabled={busy} onClick={() => act("retry." + delivery.id, { updated: delivery.updated_at },
+          key => api.attemptDelivery(delivery, key))}>{delivery.status === "retryable" ? "Retry delivery" : "Continue delivery"}</button>
+      </div>}
+    </article>)}
+  </section>
+}
 
 function Review({ runId, nodeId, version, standup, localDay }: {
   runId: string; nodeId: string; version: number; standup: boolean; localDay?: string
 }) {
   const [data, setData] = useState<ReviewData>()
-  const [draft, setDraft] = useState<ApprovalPayload>()
+  const [draft, setDraft] = useState<DraftProposal>()
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -77,12 +159,19 @@ function Review({ runId, nodeId, version, standup, localDay }: {
   const previous = data?.approvals.find(record => latest?.previous_id === record.id)
   const expires = latest ? Date.parse(latest.expires_at) : NaN
   const status = latest && ["pending", "approved"].includes(latest.status) && expires <= clock ? "expired" : latest?.status
+  const telegram = data?.telegram
+  const liveAvailable = telegram?.status === "enabled" && telegram.live_delivery_enabled && !!telegram.destination
 
   useEffect(() => {
     let active = true
-    Promise.all([api.brief(runId, nodeId), api.approvals(runId, nodeId)])
-      .then(([brief, approvals]) => {
-        if (active) setData({ brief, approvals })
+    Promise.all([
+      api.brief(runId, nodeId),
+      api.approvals(runId, nodeId),
+      api.telegramStatus().catch(() => undefined),
+      api.deliveries(runId, nodeId).catch(() => []),
+    ])
+      .then(([brief, approvals, status, deliveries]) => {
+        if (active) setData({ brief, approvals, telegram: status, deliveries })
       })
       .catch(problem => {
         if (active) {
@@ -108,7 +197,7 @@ function Review({ runId, nodeId, version, standup, localDay }: {
     setRefresh(value => value + 1)
   }
 
-  async function mutate(scope: string, values: object, send: (id: string) => Promise<Approval>) {
+  async function mutate(scope: string, values: object, send: (id: string) => Promise<unknown>, refreshOnConflict = true) {
     if (inFlight.current || loading) return
     inFlight.current = true
     setBusy(true)
@@ -120,7 +209,7 @@ function Review({ runId, nodeId, version, standup, localDay }: {
       reload()
       updates.current?.focus()
     } catch (problem) {
-      if (problem instanceof RequestFailure && [403, 404, 409].includes(problem.status ?? 0)) {
+      if (refreshOnConflict && problem instanceof RequestFailure && [403, 404, 409].includes(problem.status ?? 0)) {
         setNotice("Review refreshed after " + titleFor(problem.problem.code).toLowerCase())
         reload()
       } else {
@@ -132,14 +221,34 @@ function Review({ runId, nodeId, version, standup, localDay }: {
     }
   }
 
-  function propose(payload: ApprovalPayload) {
+  function act(scope: string, send: (key: string) => Promise<unknown>) {
+    void mutate(scope, {}, send, false)
+  }
+
+  function telegramAct(scope: string, values: object, send: (key: string) => Promise<unknown>) {
+    void mutate(scope, values, send, false)
+  }
+
+  function propose(payload: DraftProposal) {
     const previousId = latest?.id ?? null
-    if (payload.recipient !== payload.recipient.trim()) {
+    const body: ProposalPayload = { recipient: payload.recipient, text: payload.text }
+    if (payload.channel === "telegram") {
+      if (!telegram?.destination || telegram.status !== "enabled") {
+        setError("Enable the Telegram connection before proposing live delivery")
+        return
+      }
+      body.provider = "telegram"
+      body.destination = telegram.destination.chat_id
+      if (body.recipient !== "telegram:" + telegram.destination.chat_id) {
+        setError("Telegram recipient must match the authorized destination")
+        return
+      }
+    } else if (payload.recipient !== payload.recipient.trim()) {
       setError("Remove leading or trailing spaces from the recipient")
       return
     }
-    void mutate("proposal." + runId + "." + nodeId, { ...payload, previousId },
-      key => api.proposeApproval(runId, nodeId, payload, previousId, key))
+    void mutate("proposal." + runId + "." + nodeId, body, key =>
+      api.proposeApproval(runId, nodeId, body, previousId, key))
   }
 
   function decide(decision: ApprovalDecision) {
@@ -147,15 +256,28 @@ function Review({ runId, nodeId, version, standup, localDay }: {
       key => api.decideApproval(latest, decision, key))
   }
 
+  function sendTelegram(approval: Approval) {
+    void mutate("delivery." + approval.id, { hash: approval.payload_hash }, async key => {
+      const created = await api.createDelivery(approval, key)
+      return api.attemptDelivery(created, key + ".attempt")
+    }, false)
+  }
+
   const simulated = latest?.simulated_at
   const editable = !!status && ["pending", "approved", "returned", "expired"].includes(status)
   const disabled = busy || loading
-  const canSave = draft && draft.recipient.trim() && draft.text.trim() &&
-    (!latest || status === "returned" || status === "expired" || fields.some(field => draft[field] !== latest[field]))
+  const latestChannel = latest?.provider === "telegram" ? "telegram" : "simulate"
+  const channelChanged = !!latest && draft !== undefined && draft.channel !== latestChannel
+  const contentChanged = !latest || status === "returned" || status === "expired" || channelChanged ||
+    (draft !== undefined && fields.some(field => draft[field] !== latest[field]))
+  const telegramFormValid = !draft || draft.channel !== "telegram" ||
+    (!!liveAvailable && !!telegram?.destination && draft.recipient === "telegram:" + telegram.destination.chat_id)
+  const canSave = !!draft && !!draft.text.trim() && telegramFormValid &&
+    (draft.channel === "telegram" || !!draft.recipient.trim()) && contentChanged
   const brief = data?.brief
   return <div className="approval-review">
-    <h4 ref={updates} tabIndex={-1}>Simulated delivery</h4>
-    <p className="approval-note">Use synthetic recipients and text. Sending records a local simulation</p>
+    <h4 ref={updates} tabIndex={-1}>{latest?.provider === "telegram" ? "Telegram delivery" : "Simulated delivery"}</h4>
+    <p className="approval-note">Use synthetic recipients and text. Local simulation records no external effect</p>
     {loading && <p role="status">Loading Inbox approval</p>}
     {busy && <p role="status">Saving approval update</p>}
     {notice && <p role="status">{notice}</p>}
@@ -168,22 +290,40 @@ function Review({ runId, nodeId, version, standup, localDay }: {
         <dl className="run-definitions">
           <div><dt>Initiator</dt><dd>{titleFor(latest.initiator)}</dd></div>
           <div><dt>Version</dt><dd>{version} · Proposal {latest.revision}</dd></div>
+          <div><dt>Channel</dt><dd>{latest.provider === "telegram" ? `Live Telegram · ${latest.destination}` : "Local simulation"}</dd></div>
           <div><dt>Expires</dt><dd><time dateTime={latest.expires_at}>{formatDate(latest.expires_at)}</time></dd></div>
           {simulated && <div><dt>Simulated at</dt><dd><time dateTime={simulated}>{formatDate(simulated)}</time></dd></div>}
         </dl>
         <span className="run-status" data-status={status} role="status">{status && titleFor(status)}</span>
       </div>}
       {!latest && !draft && <p>No delivery proposal yet</p>}
-      {status === "approved" && !draft && <p className="approval-note">This revision is ready for a separate simulated send</p>}
+      {status === "approved" && !draft && latest?.provider !== "telegram" && <p className="approval-note">This revision is ready for a separate simulated send</p>}
+      {status === "approved" && !draft && latest?.provider === "telegram" && <p className="approval-note">
+        {liveAvailable ? "Approved for one live Telegram delivery to the bound destination" : "Telegram live delivery is unavailable. The approval cannot be sent until the connection and server switch are enabled"}
+      </p>}
       {status === "rejected" && <p className="approval-note">The original brief is still in your local Inbox</p>}
       {draft && <form className="proposal-form" onSubmit={event => {
         event.preventDefault()
         if (canSave) propose(draft)
       }}>
+        {(liveAvailable || draft.channel === "telegram") && <label>Delivery channel<select value={draft.channel} disabled={disabled}
+          onChange={event => {
+            if (event.target.value === "telegram" && telegram?.destination) {
+              setDraft({ ...draft, channel: "telegram", recipient: "telegram:" + telegram.destination.chat_id })
+            } else {
+              setDraft({ ...draft, channel: "simulate", recipient: "owner@example.test" })
+            }
+            setError("")
+          }}>
+          <option value="simulate">Local simulation</option>
+          <option value="telegram" disabled={!liveAvailable}>Telegram · live to {telegram?.destination?.label ?? "unavailable"}</option>
+        </select></label>}
         <label>Recipient<input ref={recipientFocus} required maxLength={160} value={draft.recipient} disabled={disabled}
-          aria-describedby={standup ? "standup-recipient-help" : undefined}
+          readOnly={draft.channel === "telegram"}
+          aria-describedby={standup || draft.channel === "telegram" ? "standup-recipient-help" : undefined}
           autoComplete="off" onChange={event => setDraft({ ...draft, recipient: event.target.value })} /></label>
-        {standup && <p className="approval-note" id="standup-recipient-help">Use one team alias or address</p>}
+        {standup && draft.channel !== "telegram" && <p className="approval-note" id="standup-recipient-help">Use one team alias or address</p>}
+        {draft.channel === "telegram" && <p className="approval-note" id="standup-recipient-help">Live Telegram destination {telegram?.destination?.chat_id}. Editing the text invalidates the previous approval</p>}
         <label>Message text<textarea required maxLength={16000} rows={5} value={draft.text} disabled={disabled}
           onChange={event => setDraft({ ...draft, text: event.target.value })} /></label>
         {status === "approved" && <p className="approval-note">Saving an edit invalidates this approval</p>}
@@ -200,17 +340,28 @@ function Review({ runId, nodeId, version, standup, localDay }: {
           <button disabled={disabled} onClick={() => decide("return")}>Return for edits</button>
           <button disabled={disabled} onClick={() => decide("reject")}>Reject</button>
         </div>}
-        {status === "approved" && latest && <button className="accent" disabled={disabled}
+        {status === "approved" && latest && latest.provider !== "telegram" && <button className="accent" disabled={disabled}
           onClick={() => void mutate("simulate." + latest.id, { hash: latest.payload_hash },
             key => api.simulateApproval(latest, key))}>Simulate send</button>}
+        {status === "approved" && latest && latest.provider === "telegram" && <button className="accent" disabled={disabled || !liveAvailable}
+          onClick={() => sendTelegram(latest)}>Send via Telegram</button>}
         {(!latest || editable) && <button className={latest ? undefined : "accent"} disabled={disabled}
           onClick={() => {
-            setDraft(latest ? { recipient: latest.recipient, text: latest.text } : initialPayload(brief, standup, localDay))
+            const payload = latest ? { recipient: latest.recipient, text: latest.text } : initialPayload(brief, standup, localDay)
+            const channel: "simulate" | "telegram" = latest?.provider === "telegram" ? "telegram" : "simulate"
+            const recipient = channel === "telegram" && telegram?.destination
+              ? "telegram:" + telegram.destination.chat_id
+              : payload.recipient
+            setDraft({ ...payload, recipient, channel })
             setError("")
             setNotice("")
           }}>{latest ? "Edit proposal" : "Create proposal"}</button>}
         <button disabled={disabled} onClick={() => { setNotice(""); reload() }}><RefreshCw size={15} />Refresh review</button>
       </div>}
+      <TelegramPanel telegram={telegram} busy={disabled}
+        act={(scope, send) => act(scope, send)} />
+      <DeliveryHistory deliveries={data.deliveries} busy={disabled}
+        act={(scope, values, send) => telegramAct(scope, values, send)} />
     </>}
   </div>
 }

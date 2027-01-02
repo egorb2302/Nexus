@@ -111,6 +111,73 @@ export type Approval = ApprovalPayload & {
   decided_at: string | null
   simulated_at: string | null
   changed_fields: ApprovalField[]
+  provider: "telegram" | null
+  destination: string | null
+}
+export type ProposalPayload = ApprovalPayload & { provider?: "telegram"; destination?: string }
+export type TelegramStatus = {
+  provider: "telegram"
+  configured: boolean
+  allowlist_configured: boolean
+  live_delivery_enabled: boolean
+  polling_enabled: boolean
+  webhook_secret_configured: boolean
+  status: "not_configured" | "unverified" | "disabled" | "enabled" | "revoked"
+  connection_id: string | null
+  generation: number | null
+  bot: { id: number; username: string } | null
+  destination: { chat_id: string; label: string } | null
+  verified_at: string | null
+  webhook_present: boolean | null
+  enabled_at: string | null
+  disabled_at: string | null
+  revoked_at: string | null
+  last_error_code: string | null
+  last_error_at: string | null
+  updated_at: string | null
+}
+export type DeliveryPart = {
+  part_index: number
+  text: string
+  status: string
+  error_code: string | null
+  http_status: number | null
+  provider_message_id: number | null
+  attempts: number
+  sent_at: string | null
+  updated_at: string
+}
+export type DeliveryEvent = {
+  sequence: number
+  status: string
+  part_index: number | null
+  error_code: string | null
+  created_at: string
+}
+export type Delivery = {
+  id: string
+  approval_id: string
+  run_id: string
+  node_id: string
+  version_id: string
+  approval_revision: number
+  provider: "telegram"
+  destination_chat_id: string
+  connection_generation: number
+  payload_hash: string
+  content_hash: string
+  status: "ready" | "sending" | "delivered" | "retryable" | "permanent" | "unknown" | "cancelled"
+  error_code: string | null
+  http_status: number | null
+  retry_after: number | null
+  attempts: number
+  next_attempt_at: string | null
+  created_at: string
+  updated_at: string
+  completed_at: string | null
+  reconciled_at: string | null
+  parts: DeliveryPart[]
+  events: DeliveryEvent[]
 }
 export type VersionComparison = {
   execution_changed: boolean

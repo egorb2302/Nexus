@@ -19,6 +19,11 @@ services:
     environment:
       NEXUS_BIND: 0.0.0.0
       NEXUS_DATABASE_URL: postgresql+psycopg://postgres@/nexus?host=/var/run/postgresql
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_ALLOWED_CHAT_ID: "${TELEGRAM_ALLOWED_CHAT_ID:-}"
+      TELEGRAM_WEBHOOK_SECRET: "${TELEGRAM_WEBHOOK_SECRET:-}"
+      TELEGRAM_DELIVERY_ENABLED: "${TELEGRAM_DELIVERY_ENABLED:-0}"
+      TELEGRAM_POLLING_ENABLED: "${TELEGRAM_POLLING_ENABLED:-0}"
     volumes:
       - socket:/var/run/postgresql:ro
     build:

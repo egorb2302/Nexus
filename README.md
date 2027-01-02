@@ -11,11 +11,12 @@ Build a graph in the browser, validate its connections, and publish an immutable
 | Run a morning briefing with Python alone | [One-command demo](#try-a-briefing-in-one-command) |
 | Edit a workflow, inspect a run and replay it safely | [Visual editor](#open-the-visual-editor) · [Run Inspector](#inspect-a-run) |
 | Review the exact message and recipient before simulating delivery | [Inbox approvals](#review-a-simulated-delivery) |
+| Opt in to real Telegram delivery and inspect receipts or reconciliation | [Telegram delivery](#telegram-delivery) |
 | Import Daily Standup or export a workflow without local connections | [Portable templates](#portable-workflows-and-daily-standup) |
 | Search a collection with citations and draft a job application | [Knowledge API and Career Monitor demo](#knowledge-collections-and-career-monitor) |
 | Resume an evidence check after an API restart | [Bounded Inbox agent](#bounded-inbox-agent) |
 
-Nexus currently runs locally for one owner. Delivery is simulated. Career Monitor produces drafts and never submits applications.
+Nexus currently runs locally for one owner. Delivery is simulated by default; live Telegram delivery is opt-in and requires credentials on the server. Career Monitor produces drafts and never submits applications.
 
 ## Try a briefing in one command
 
@@ -82,9 +83,55 @@ Publish **Daily briefing**, open **Run Inspector**, select a published version a
 
 Publish **Daily briefing** and open **Run Inspector**. Under **Sample Inbox**, pick a date from January 5–11, 2026 and choose **Create sample Inbox run**. This explicitly saves a synthetic briefing locally. Select **Review Inbox item**, then **Create proposal**.
 
-Review the exact recipient and message, including spaces, tabs and line breaks. **Submit for approval** starts a 24-hour window for this revision. **Approve** enables a separate **Simulate send** action. It records a local receipt once. No external transport is configured. Editing the recipient or message requires a fresh decision. **Return for edits** allows revision and **Reject** preserves the original briefing.
+Review the exact recipient and message, including spaces, tabs and line breaks. **Submit for approval** starts a 24-hour window for this revision. **Approve** enables a separate **Simulate send** action. It records a local receipt once. No external transport is configured by default. Editing the recipient or message requires a fresh decision. **Return for edits** allows revision and **Reject** preserves the original briefing.
 
 The [seven-day rehearsal and pilot sheet](learning/N12/index.md) keep synthetic results separate from the owner's actual usefulness ratings. The personal pilot has not started.
+
+## Telegram delivery
+
+Nexus can deliver one approved Inbox message through a Telegram bot. Telegram is opt-in; without configuration, local simulations and all local workflows continue to work. The browser never receives the bot token. Credentials stay in an ignored local environment file or the server environment. Do not commit them.
+
+### Server configuration
+
+Supported variables, names only:
+
+```text
+TELEGRAM_BOT_TOKEN
+TELEGRAM_ALLOWED_CHAT_ID
+TELEGRAM_WEBHOOK_SECRET
+TELEGRAM_DELIVERY_ENABLED
+TELEGRAM_POLLING_ENABLED
+```
+
+For local Compose, put placeholders in an ignored `.local/telegram.env`, for example `TELEGRAM_BOT_TOKEN=<token>`, `TELEGRAM_ALLOWED_CHAT_ID=<numeric chat id>`, `TELEGRAM_WEBHOOK_SECRET=<random secret>`, `TELEGRAM_DELIVERY_ENABLED=1` and optionally `TELEGRAM_POLLING_ENABLED=1`. Pass the file with `docker compose --env-file .local/telegram.env ...`. Compose forwards the variables to the API. Keep `TELEGRAM_DELIVERY_ENABLED=0` to prepare the bot without allowing live sends.
+
+`TELEGRAM_ALLOWED_CHAT_ID` is the explicit owner allowlist. Incoming Telegram messages, including `/start`, never bind or authorize a destination automatically. Disable or revoke the connection to stop sends; re-enabling creates a new connection generation and invalidates older approvals.
+
+### Approve and send
+
+1. In **Run Inspector → Inbox approval → Telegram connection**, choose **Verify bot**. Nexus calls `getMe` and `getWebhookInfo`, stores the bot identity and reports whether a webhook already exists without overwriting it or discarding pending updates.
+2. Choose **Enable live delivery** when a valid token, allowlist and server switch are present.
+3. Create a proposal, choose **Telegram** as the delivery channel, review the bound destination and exact message, then **Submit for approval** and **Approve**.
+4. Choose **Send via Telegram**. The delivery history shows the state, destination, attempts, parts, Telegram message IDs, HTTP status and safe error code. Repeating the click or replaying the API command never sends a delivered part again.
+5. Choose **Disable Telegram** or **Revoke Telegram** to stop queued and ready work. Historical Inbox items and delivery records remain visible.
+
+Messages up to 4096 UTF-16 code units are sent as one plain-text part. Larger approved text is split deterministically into numbered parts; each part has durable state and its own Telegram message ID. Completed parts are skipped on retry.
+
+### Outcomes, retries and reconciliation
+
+`ready` is authorized and waiting for an explicit attempt; `sending` is in progress; `delivered` stores a confirmed receipt. HTTP 429 records `retry_after` and blocks early retries. Connection failures before a request is sent are `retryable`. Telegram 4xx errors such as a blocked bot or unavailable chat are `permanent`. Timeouts after transmission may have reached Telegram, and 5xx responses are also ambiguous: Nexus records `unknown` and does not resend automatically. Inspect the Telegram chat, then use **Mark delivered** or **Confirm not delivered** in the history before attempting again. A stale `sending` lease is recovered to `unknown` when a send may have happened, or back to `ready` when it happened before transmission.
+
+Telegram `sendMessage` has no general exactly-once guarantee. Reconcile an unknown outcome instead of assuming a send did or did not happen. See the [delivery limits and verification notes](learning/N16/review.md).
+
+### Local polling and webhook
+
+Set `TELEGRAM_POLLING_ENABLED=1` for local long polling. Polling is opt-in, shares the same durable update deduplication as the webhook, and refuses to start while `getWebhookInfo` reports a configured webhook. No public tunnel is created automatically.
+
+The webhook endpoint is `POST /api/v1/integrations/telegram/webhook`. It requires the secret header expected by Telegram, validates a 64 KiB body limit, deduplicates `update_id` durably and handles unsupported updates, unauthorized chats and rejected commands without storing message text. To use a public webhook, explicitly configure a public HTTPS endpoint and call Telegram `setWebhook` with `secret_token` after checking existing webhook configuration. Do not run polling and webhook consumption for the same bot.
+
+### Database, revocation and recovery
+
+Migration `0013` adds the Telegram connection, delivery, part, event, update and polling-state tables and extends approval bindings with the channel destination and connection generation. The API server applies migrations on start. Stop API and workers before a schema downgrade; downgrade is refused while Telegram history exists. Source revocation prevents delivery attempts, and disabling a connection never deletes historical Inbox records. The full procedures and API contracts are in the [N16 walkthrough](learning/N16/index.md) and [handoff](learning/N16/handoff.md).
 
 ## What runs locally
 
